@@ -1,20 +1,22 @@
 //! Image-based reader view for `.cbz` archives and image folders.
 
+use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
+use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::{
     ClipboardItem, Context, EventEmitter, InteractiveElement, IntoElement, ObjectFit,
     ParentElement, Point, Render, RenderImage, ScrollHandle, ScrollWheelEvent, SharedString,
-    StatefulInteractiveElement, Styled, StyledImage, Window, div, img, px,
+    StatefulInteractiveElement, Styled, StyledImage, Window, canvas, div, img, px,
 };
 use yomu_core::{LibraryItem, PageLayout, ReadingDirection, ZoomMode};
 use yomu_shared::{ReadingPosition, ReadingProgress, Strings};
 
 use crate::theme;
 use crate::views::page_source::{
-    PageSource, base_logical_size, build_image_progress, loading_page_placeholder,
+    PageSource, build_image_progress, compute_page_draw_size, loading_page_placeholder,
 };
 use crate::views::pdf_overlay::PdfSelectionState;
 
@@ -44,6 +46,7 @@ pub struct ImageReaderView {
     pub(super) layout: PageLayout,
     pub(super) zoom: ZoomMode,
     scroll_handle: ScrollHandle,
+    viewport_size: Rc<Cell<(f32, f32)>>,
     pages_cache: HashMap<usize, Arc<RenderImage>>,
     in_flight: HashSet<usize>,
     pub(super) pdf_selection: PdfSelectionState,
@@ -91,6 +94,7 @@ impl ImageReaderView {
             layout,
             zoom: ZoomMode::FitPage,
             scroll_handle: ScrollHandle::new(),
+            viewport_size: Rc::new(Cell::new((900.0, 600.0))),
             pages_cache: HashMap::new(),
             in_flight: HashSet::new(),
             pdf_selection: PdfSelectionState::default(),
@@ -346,38 +350,34 @@ impl ImageReaderView {
         .detach();
     }
 
-    fn render_page_box(&mut self, index: usize, cx: &mut Context<Self>) -> gpui::AnyElement {
+    fn render_page_box(
+        &mut self,
+        index: usize,
+        cx: &mut Context<Self>,
+    ) -> (gpui::AnyElement, (f32, f32)) {
         if let Some(render_img) = self.pages_cache.get(&index).cloned() {
             let is_pdf = self.source.as_ref().is_some_and(PageSource::is_pdf);
-            let (base_w, base_h) = base_logical_size(&render_img, is_pdf);
-            let mut image_el = img(render_img).object_fit(ObjectFit::Contain);
-            match self.zoom {
-                ZoomMode::Custom(scale) => {
-                    image_el = image_el.w(px(base_w * scale)).h(px(base_h * scale));
-                }
-                ZoomMode::Original => {
-                    image_el = image_el.w(px(base_w)).h(px(base_h));
-                }
-                ZoomMode::FitWidth => {
-                    image_el = image_el.w_full();
-                }
-                ZoomMode::FitPage | ZoomMode::FitHeight => {
-                    image_el = image_el.max_w_full().max_h_full();
-                }
-            }
-            if is_pdf {
+            let vp = self.viewport_size.get();
+            let (draw_w, draw_h) = compute_page_draw_size(&render_img, vp, self.zoom);
+            let image_el = img(render_img)
+                .w(px(draw_w))
+                .h(px(draw_h))
+                .object_fit(ObjectFit::Contain);
+            let el = if is_pdf {
                 let overlay = self.pdf_selection.render_overlay(index, cx);
                 div()
                     .relative()
-                    .m_auto()
+                    .w(px(draw_w))
+                    .h(px(draw_h))
                     .child(image_el)
                     .child(overlay)
                     .into_any_element()
             } else {
-                div().m_auto().child(image_el).into_any_element()
-            }
+                image_el.into_any_element()
+            };
+            (el, (draw_w, draw_h))
         } else {
-            loading_page_placeholder(index)
+            (loading_page_placeholder(index), (0.0, 0.0))
         }
     }
 }
@@ -386,9 +386,27 @@ impl Render for ImageReaderView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let hud = self.render_hud(cx);
 
+        let vp = self.viewport_size.get();
+        let vp_cell = self.viewport_size.clone();
+        let vp_tracker = canvas(
+            move |bounds, _, _| {
+                let w = f32::from(bounds.size.width);
+                let h = f32::from(bounds.size.height);
+                if w > 0.0 && h > 0.0 {
+                    vp_cell.set((w, h));
+                }
+            },
+            |_, _, _, _| {},
+        )
+        .absolute()
+        .inset_0();
+
         let body_inner = if let Some(err) = &self.error {
             div()
-                .m_auto()
+                .size_full()
+                .flex()
+                .items_center()
+                .justify_center()
                 .text_sm()
                 .text_color(theme::text_secondary())
                 .child(SharedString::from(err.clone()))
@@ -397,10 +415,11 @@ impl Render for ImageReaderView {
             let start = self.current_page.saturating_sub(1);
             let end = (self.current_page + 3).min(self.total_pages);
             let pages: Vec<_> = (start..end)
-                .map(|idx| self.render_page_box(idx, cx))
+                .map(|idx| self.render_page_box(idx, cx).0)
                 .collect();
             div()
-                .m_auto()
+                .w_full()
+                .p_4()
                 .flex()
                 .flex_col()
                 .items_center()
@@ -419,10 +438,17 @@ impl Render for ImageReaderView {
             } else {
                 self.current_page + 1
             };
-            let left_el = self.render_page_box(left, cx);
-            let right_el = self.render_page_box(right, cx);
+            let (left_el, (lw, lh)) = self.render_page_box(left, cx);
+            let (right_el, (rw, rh)) = self.render_page_box(right, cx);
+            let total_w = lw + rw + 8.0;
+            let max_h = lh.max(rh);
+            let pad_x = ((vp.0 - total_w) * 0.5).max(16.0);
+            let pad_y = ((vp.1 - max_h) * 0.5).max(16.0);
             div()
-                .m_auto()
+                .pl(px(pad_x))
+                .pt(px(pad_y))
+                .pr_4()
+                .pb_4()
                 .flex()
                 .items_center()
                 .gap_2()
@@ -430,19 +456,32 @@ impl Render for ImageReaderView {
                 .child(right_el)
                 .into_any_element()
         } else {
-            self.render_page_box(self.current_page, cx)
+            let (page_el, (pw, ph)) = self.render_page_box(self.current_page, cx);
+            if pw == 0.0 {
+                page_el
+            } else {
+                let pad_x = ((vp.0 - pw) * 0.5).max(16.0);
+                let pad_y = ((vp.1 - ph) * 0.5).max(16.0);
+                div()
+                    .pl(px(pad_x))
+                    .pt(px(pad_y))
+                    .pr_4()
+                    .pb_4()
+                    .child(page_el)
+                    .into_any_element()
+            }
         };
 
         let body = div()
             .id("image-viewport")
+            .relative()
             .flex_1()
             .min_h_0()
             .min_w_0()
             .overflow_scroll()
             .track_scroll(&self.scroll_handle)
             .on_scroll_wheel(cx.listener(Self::on_wheel))
-            .flex()
-            .p_4()
+            .child(vp_tracker)
             .child(body_inner);
 
         div()

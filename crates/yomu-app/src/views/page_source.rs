@@ -4,7 +4,7 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use gpui::{IntoElement, ParentElement, RenderImage, Styled, div, px};
+use gpui::{IntoElement, ParentElement, RenderImage, Styled, div};
 use image::{Frame, RgbaImage};
 use smallvec::smallvec;
 use yomu_core::{
@@ -25,12 +25,25 @@ pub(super) fn zoom_label(zoom: ZoomMode) -> String {
     }
 }
 
-pub(super) fn base_logical_size(render_img: &RenderImage, is_pdf: bool) -> (f32, f32) {
+pub(super) fn compute_page_draw_size(
+    render_img: &RenderImage,
+    viewport: (f32, f32),
+    zoom: ZoomMode,
+) -> (f32, f32) {
     let sz = render_img.size(0);
-    let divisor = if is_pdf { 2.0 } else { 1.0 };
-    let w = (sz.width.0 as f32 / divisor).max(1.0);
-    let h = (sz.height.0 as f32 / divisor).max(1.0);
-    (w, h)
+    let raw_w = (sz.width.0 as f32).max(1.0);
+    let raw_h = (sz.height.0 as f32).max(1.0);
+    let avail_w = (viewport.0 - 32.0).max(120.0);
+    let avail_h = (viewport.1 - 32.0).max(120.0);
+    let fit_scale = (avail_w / raw_w).min(avail_h / raw_h);
+    let fit_w = raw_w * fit_scale;
+    let fit_h = raw_h * fit_scale;
+
+    match zoom {
+        ZoomMode::FitPage | ZoomMode::FitHeight | ZoomMode::Original => (fit_w, fit_h),
+        ZoomMode::FitWidth => (avail_w, raw_h * (avail_w / raw_w)),
+        ZoomMode::Custom(s) => (fit_w * s, fit_h * s),
+    }
 }
 
 pub(super) fn direction_label(direction: ReadingDirection) -> &'static str {
@@ -49,18 +62,22 @@ pub(super) fn layout_label(layout: PageLayout) -> &'static str {
     }
 }
 
-pub(super) fn loading_page_placeholder(index: usize) -> gpui::AnyElement {
+pub(super) fn loading_page_placeholder(_index: usize) -> gpui::AnyElement {
     div()
-        .w(px(360.0))
-        .h(px(520.0))
-        .rounded(theme::radius_lg())
-        .bg(theme::surface_low())
+        .size_full()
         .flex()
         .items_center()
         .justify_center()
-        .text_sm()
-        .text_color(theme::text_muted())
-        .child(format!("Loading page {}...", index + 1))
+        .child(
+            div()
+                .px_3()
+                .py_1p5()
+                .rounded(theme::radius_md())
+                .bg(theme::surface_low())
+                .text_xs()
+                .text_color(theme::text_muted())
+                .child("Loading..."),
+        )
         .into_any_element()
 }
 
