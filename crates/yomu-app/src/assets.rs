@@ -34,7 +34,6 @@ pub const ICON_ARROW_LEFT: &str = "icons/arrow-left.svg";
 pub const ICON_ARROW_RIGHT: &str = "icons/arrow-right.svg";
 pub const ICON_CHEVRON_RIGHT: &str = "icons/chevron-right.svg";
 pub const ICON_CHEVRON_DOWN: &str = "icons/chevron-down.svg";
-pub const ICON_PANEL_VIEW: &str = "icons/panel-view.svg";
 
 const ALL_ICON_PATHS: &[&str] = &[
     ICON_PLUS,
@@ -51,7 +50,6 @@ const ALL_ICON_PATHS: &[&str] = &[
     ICON_ARROW_RIGHT,
     ICON_CHEVRON_RIGHT,
     ICON_CHEVRON_DOWN,
-    ICON_PANEL_VIEW,
 ];
 
 /// Registers embedded fonts (`Inter` and `JetBrains Mono`) into GPUI's `text_system`.
@@ -137,9 +135,6 @@ fn embedded_svg(path: &str) -> Option<&'static str> {
         ),
         ICON_CHEVRON_DOWN => Some(
             r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M213.66,101.66l-80,80a8,8,0,0,1-11.32,0l-80-80A8,8,0,0,1,53.66,90.34L128,164.69l74.34-74.35a8,8,0,0,1,11.32,11.32Z"/></svg>"#,
-        ),
-        ICON_PANEL_VIEW => Some(
-            r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M208,40H160a8,8,0,0,0,0,16h40V96a8,8,0,0,0,16,0V48A8,8,0,0,0,208,40ZM56,160a8,8,0,0,0-8,8v40a8,8,0,0,0,8,8h48a8,8,0,0,0,0-16H64V168A8,8,0,0,0,56,160Zm152,0a8,8,0,0,0-8,8v32H160a8,8,0,0,0,0,16h48a8,8,0,0,0,8-8V168A8,8,0,0,0,208,160ZM96,40H48a8,8,0,0,0-8,8V96a8,8,0,0,0,16,0V56H96a8,8,0,0,0,0-16Z"/></svg>"#,
         ),
         _ => None,
     }

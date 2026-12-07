@@ -12,12 +12,12 @@ use gpui::{
     ParentElement, Point, Render, RenderImage, ScrollHandle, ScrollWheelEvent, SharedString,
     StatefulInteractiveElement, Styled, StyledImage, Window, canvas, div, img, px,
 };
-use yomu_core::{LibraryItem, PageLayout, PanelRect, ReadingDirection, ZoomMode};
+use yomu_core::{LibraryItem, PageLayout, ReadingDirection, ZoomMode};
 use yomu_shared::{ReadingPosition, ReadingProgress, Strings};
 
 use crate::theme;
 use crate::views::page_source::{
-    ANIM_TICK_MS, PageSource, ReaderAnims, ScrollAnim, ZoomAnim, build_image_progress,
+    ANIM_TICK_MS, PageSource, ReaderAnims, ScrollAnim, SlideAnim, ZoomAnim, build_image_progress,
     compute_page_draw_size, loading_page_placeholder,
 };
 use crate::views::pdf_overlay::PdfSelectionState;
@@ -47,13 +47,10 @@ pub struct ImageReaderView {
     pub(super) direction: ReadingDirection,
     pub(super) layout: PageLayout,
     pub(super) zoom: ZoomMode,
-    pub(super) panel_mode: bool,
-    pub(super) panel_index: usize,
-    pub(super) anims: ReaderAnims,
-    pub(super) scroll_handle: ScrollHandle,
-    pub(super) viewport_size: Rc<Cell<(f32, f32)>>,
-    pub(super) pages_cache: HashMap<usize, Arc<RenderImage>>,
-    pub(super) panels_cache: HashMap<usize, Vec<PanelRect>>,
+    anims: ReaderAnims,
+    scroll_handle: ScrollHandle,
+    viewport_size: Rc<Cell<(f32, f32)>>,
+    pages_cache: HashMap<usize, Arc<RenderImage>>,
     in_flight: HashSet<usize>,
     pub(super) pdf_selection: PdfSelectionState,
     error: Option<String>,
@@ -96,13 +93,10 @@ impl ImageReaderView {
             direction,
             layout,
             zoom: ZoomMode::FitPage,
-            panel_mode: false,
-            panel_index: 0,
             anims: ReaderAnims::default(),
             scroll_handle: ScrollHandle::new(),
             viewport_size: Rc::new(Cell::new((900.0, 600.0))),
             pages_cache: HashMap::new(),
-            panels_cache: HashMap::new(),
             in_flight: HashSet::new(),
             pdf_selection: PdfSelectionState::default(),
             error: None,
@@ -141,6 +135,42 @@ impl ImageReaderView {
         view
     }
 
+    /// Advances forward one page.
+    pub fn next_page(&mut self, cx: &mut Context<Self>) {
+        if self.total_pages == 0 {
+            return;
+        }
+        let next = (self.current_page + 1).min(self.total_pages - 1);
+        if next != self.current_page {
+            self.current_page = next;
+            self.pdf_selection.clear();
+            self.reset_scroll();
+            self.anims.slide = Some(SlideAnim::new(1.0));
+            self.ensure_anim_loop(cx);
+            self.prefetch_around_current(cx);
+            self.emit_progress(cx);
+            cx.notify();
+        }
+    }
+
+    /// Moves backward one page.
+    pub fn prev_page(&mut self, cx: &mut Context<Self>) {
+        if self.total_pages == 0 {
+            return;
+        }
+        let prev = self.current_page.saturating_sub(1);
+        if prev != self.current_page {
+            self.current_page = prev;
+            self.pdf_selection.clear();
+            self.reset_scroll();
+            self.anims.slide = Some(SlideAnim::new(-1.0));
+            self.ensure_anim_loop(cx);
+            self.prefetch_around_current(cx);
+            self.emit_progress(cx);
+            cx.notify();
+        }
+    }
+
     /// Cycles reading direction (`LTR` -> `RTL` -> `Vertical`).
     pub fn toggle_direction(&mut self, cx: &mut Context<Self>) {
         self.direction = match self.direction {
@@ -154,6 +184,9 @@ impl ImageReaderView {
         self.emit_progress(cx);
         cx.notify();
     }
+
+    /// Page layout is fixed to single-page for now.
+    pub fn toggle_layout(&mut self, _cx: &mut Context<Self>) {}
 
     /// Increases zoom factor smoothly.
     pub fn zoom_in(&mut self, cx: &mut Context<Self>) {
@@ -183,7 +216,7 @@ impl ImageReaderView {
         cx.notify();
     }
 
-    pub(super) fn reset_scroll(&mut self) {
+    fn reset_scroll(&mut self) {
         self.anims.scroll = None;
         self.scroll_handle.set_offset(Point::default());
     }
@@ -198,19 +231,23 @@ impl ImageReaderView {
     /// Smoothly scrolls the page viewport vertically by `dy` logical pixels.
     pub fn scroll_by(&mut self, dy: f32, cx: &mut Context<Self>) {
         let now = Instant::now();
-        let (cur_x, cur_y) = self.anims.current_scroll(&self.scroll_handle, now);
-        let base_y = self.anims.scroll.map(|a| a.to_y).unwrap_or(cur_y);
+        let current_y = self
+            .anims
+            .scroll
+            .map(|a| a.value_at(now).0)
+            .unwrap_or_else(|| f32::from(self.scroll_handle.offset().y));
+        let base_y = self.anims.scroll.map(|a| a.to_y).unwrap_or(current_y);
         let max_y = f32::from(self.scroll_handle.max_offset().height).max(0.0);
         let next_y = (base_y + dy).clamp(-max_y, 0.0);
-        if (next_y - cur_y).abs() < 0.5 {
+        if (next_y - current_y).abs() < 0.5 {
             return;
         }
-        self.anims.scroll = Some(ScrollAnim::new(cur_x, cur_y, cur_x, next_y));
+        self.anims.scroll = Some(ScrollAnim::new(current_y, next_y));
         self.ensure_anim_loop(cx);
         cx.notify();
     }
 
-    pub(super) fn zoom_scale(&self) -> f32 {
+    fn zoom_scale(&self) -> f32 {
         match self.zoom {
             ZoomMode::Custom(s) => s,
             _ => 1.0,
@@ -219,7 +256,11 @@ impl ImageReaderView {
 
     fn apply_zoom_factor(&mut self, factor: f32, cx: &mut Context<Self>) {
         let now = Instant::now();
-        let current_visual = self.anims.current_zoom(self.zoom_scale(), now);
+        let current_visual = self
+            .anims
+            .zoom
+            .map(|a| a.value_at(now).0)
+            .unwrap_or_else(|| self.zoom_scale());
         let old = self.zoom_scale();
         let next = (old * factor).clamp(0.25, 4.0);
         let ratio = next / old;
@@ -235,7 +276,7 @@ impl ImageReaderView {
         cx.notify();
     }
 
-    pub(super) fn ensure_anim_loop(&mut self, cx: &mut Context<Self>) {
+    fn ensure_anim_loop(&mut self, cx: &mut Context<Self>) {
         if self.anims.task.is_some() {
             return;
         }
@@ -273,7 +314,7 @@ impl ImageReaderView {
         }
     }
 
-    pub(super) fn emit_progress(&self, cx: &mut Context<Self>) {
+    fn emit_progress(&self, cx: &mut Context<Self>) {
         cx.emit(ImageProgressEvent {
             key: self.item_key.clone(),
             progress: build_image_progress(
@@ -285,7 +326,7 @@ impl ImageReaderView {
         });
     }
 
-    pub(super) fn prefetch_around_current(&mut self, cx: &mut Context<Self>) {
+    fn prefetch_around_current(&mut self, cx: &mut Context<Self>) {
         if self.total_pages == 0 {
             return;
         }
@@ -308,17 +349,16 @@ impl ImageReaderView {
         let current = self.current_page;
 
         let need_text = source.is_pdf() && !self.pdf_selection.has_text(index);
-        let rtl = self.direction == ReadingDirection::Rtl;
         cx.spawn(async move |this, cx| {
-            let (decoded, panels, text_page) = executor
+            let (decoded, text_page) = executor
                 .spawn(async move {
-                    let (img, panels) = source.decode_page_with_panels(index, rtl);
+                    let img = source.decode_page(index);
                     let txt = if need_text {
                         source.extract_text(index)
                     } else {
                         None
                     };
-                    (img, panels, txt)
+                    (img, txt)
                 })
                 .await;
 
@@ -336,15 +376,9 @@ impl ImageReaderView {
                             .max_by_key(|k| k.abs_diff(current))
                     {
                         view.pages_cache.remove(&farthest);
-                        view.panels_cache.remove(&farthest);
                     }
                     view.pages_cache.insert(index, render_img);
-                    view.panels_cache.insert(index, panels);
-                    if view.panel_mode && index == view.current_page {
-                        view.focus_current_panel(cx);
-                    } else {
-                        cx.notify();
-                    }
+                    cx.notify();
                 }
             });
         })

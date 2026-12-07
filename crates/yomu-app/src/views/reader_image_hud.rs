@@ -1,13 +1,8 @@
 //! HUD toolbar rendering for [`ImageReaderView`].
 
-use gpui::{
-    Context, FontWeight, InteractiveElement, IntoElement, ParentElement, SharedString,
-    StatefulInteractiveElement, Styled, div, px,
-};
+use gpui::{Context, FontWeight, IntoElement, ParentElement, SharedString, Styled, div, px};
 
-use crate::assets::{
-    self, ICON_ARROW_LEFT, ICON_ARROW_RIGHT, ICON_MINUS, ICON_PANEL_VIEW, ICON_PLUS,
-};
+use crate::assets::{ICON_ARROW_LEFT, ICON_ARROW_RIGHT, ICON_MINUS, ICON_PLUS};
 use crate::components::{hud_back_btn, hud_icon_btn, hud_pill_btn};
 use crate::theme;
 use crate::views::page_source::zoom_label;
@@ -87,46 +82,7 @@ impl ImageReaderView {
                         "zoom-in-btn",
                         ICON_PLUS,
                         cx.listener(|this, _, _, cx| this.zoom_in(cx)),
-                    ))
-                    .child(
-                        div()
-                            .id("panel-mode-btn")
-                            .w(px(32.0))
-                            .h(px(32.0))
-                            .rounded(theme::radius_md())
-                            .bg(if self.panel_mode {
-                                theme::text_primary()
-                            } else {
-                                theme::surface_high()
-                            })
-                            .border_1()
-                            .border_color(if self.panel_mode {
-                                theme::text_primary()
-                            } else {
-                                theme::border_subtle()
-                            })
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .cursor_pointer()
-                            .hover(|s| {
-                                s.bg(if self.panel_mode {
-                                    theme::text_secondary()
-                                } else {
-                                    theme::surface_med()
-                                })
-                            })
-                            .child(assets::icon(
-                                ICON_PANEL_VIEW,
-                                15.0,
-                                if self.panel_mode {
-                                    theme::text_on_accent()
-                                } else {
-                                    theme::text_primary()
-                                },
-                            ))
-                            .on_click(cx.listener(|this, _, _, cx| this.toggle_panel_mode(cx))),
-                    ),
+                    )),
             )
     }
 }
