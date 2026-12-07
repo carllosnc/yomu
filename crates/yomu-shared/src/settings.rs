@@ -1,11 +1,11 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use desk_core::{DeskError, Language, Result};
 use serde::{Deserialize, Serialize};
 use tracing::{debug, warn};
+use yomu_core::{Language, Result, YomuError};
 
-const APP_DIR_NAME: &str = "desk_rust";
+const APP_DIR_NAME: &str = "yomu";
 const SETTINGS_FILE_NAME: &str = "settings.toml";
 
 /// Persistent user preferences stored as TOML.
@@ -15,7 +15,7 @@ pub struct AppSettings {
     /// Preferred UI language.
     pub language: Language,
     /// Preferred color theme.
-    pub theme: desk_core::ThemeMode,
+    pub theme: yomu_core::ThemeMode,
     /// Saved window X position in logical pixels.
     pub window_x: Option<f32>,
     /// Saved window Y position in logical pixels.
@@ -30,7 +30,7 @@ impl Default for AppSettings {
     fn default() -> Self {
         Self {
             language: Language::En,
-            theme: desk_core::ThemeMode::Dark,
+            theme: yomu_core::ThemeMode::Dark,
             window_x: None,
             window_y: None,
             window_width: 960.0,
@@ -101,7 +101,7 @@ impl SettingsStore {
         }
 
         let serialized = toml::to_string_pretty(settings)
-            .map_err(|err| DeskError::Serialization(err.to_string()))?;
+            .map_err(|err| YomuError::Serialization(err.to_string()))?;
         fs::write(&self.path, serialized)?;
         debug!(path = %self.path.display(), "Saved settings");
         Ok(())
@@ -114,7 +114,7 @@ mod tests {
 
     fn temp_settings_path(name: &str) -> PathBuf {
         let unique = format!(
-            "desk_rust_test_{}_{}_{}.toml",
+            "yomu_test_{}_{}_{}.toml",
             name,
             std::process::id(),
             std::time::SystemTime::now()
@@ -139,7 +139,7 @@ mod tests {
 
         let custom = AppSettings {
             language: Language::Pt,
-            theme: desk_core::ThemeMode::Light,
+            theme: yomu_core::ThemeMode::Light,
             window_x: Some(120.0),
             window_y: Some(80.0),
             window_width: 1280.0,

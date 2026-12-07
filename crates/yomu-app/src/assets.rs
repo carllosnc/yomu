@@ -55,9 +55,9 @@ pub fn icon(path: &'static str, size_px: f32, color: Hsla) -> Svg {
         .flex_shrink_0()
 }
 
-pub struct DeskAssets;
+pub struct YomuAssets;
 
-impl AssetSource for DeskAssets {
+impl AssetSource for YomuAssets {
     fn load(&self, path: &str) -> Result<Option<Cow<'static, [u8]>>> {
         let bytes = match path {
             IMG_ICON => Some(ICON_PNG),

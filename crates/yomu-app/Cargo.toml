@@ -1,28 +1,32 @@
 [package]
-name = "desk-app"
+name = "yomu-app"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 
 [[bin]]
-name = "desk_rust"
+name = "yomu"
 path = "src/main.rs"
 
 [dependencies]
-desk-core.workspace = true
-desk-shared.workspace = true
+yomu-core.workspace = true
+yomu-shared.workspace = true
 gpui.workspace = true
 dirs.workspace = true
 smallvec.workspace = true
 tracing.workspace = true
 tracing-appender.workspace = true
 tracing-subscriber.workspace = true
+image.workspace = true
+sha2.workspace = true
 
 [lints]
 workspace = true
 
 [dev-dependencies]
 gpui = { version = "0.2.2", features = ["test-support"] }
+tempfile.workspace = true
+zip.workspace = true
 
 [target.'cfg(windows)'.build-dependencies]
 winresource.workspace = true

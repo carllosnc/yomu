@@ -1,4 +1,4 @@
-//! Shared infrastructure for Desk Rust: persistent settings and localization.
+//! Shared infrastructure for Yomu: persistent settings and localization.
 
 #![warn(missing_docs)]
 

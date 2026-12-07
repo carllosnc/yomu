@@ -10,20 +10,20 @@ mod theme;
 
 use std::time::Duration;
 
-use desk_shared::{AppSettings, SettingsStore};
 use gpui::{
     App, AppContext, Application, Bounds, Context, FocusHandle, Focusable, FontWeight,
     InteractiveElement, IntoElement, ParentElement, Point, Render, Size, Styled, Subscription,
     Task, TitlebarOptions, Window, WindowBounds, WindowOptions, div, px, size,
 };
 use tracing::{error, warn};
+use yomu_shared::{AppSettings, SettingsStore};
 
 use crate::actions::QuitApp;
-use crate::assets::{DeskAssets, UI_FONT_FAMILY};
+use crate::assets::{UI_FONT_FAMILY, YomuAssets};
 
 const BOUNDS_SAVE_DEBOUNCE: Duration = Duration::from_millis(350);
 
-struct DeskApp {
+struct YomuApp {
     settings_store: SettingsStore,
     settings: AppSettings,
     focus_handle: FocusHandle,
@@ -31,7 +31,7 @@ struct DeskApp {
     save_task: Option<Task<()>>,
 }
 
-impl DeskApp {
+impl YomuApp {
     fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         Self::with_store(SettingsStore::default_location(), window, cx)
     }
@@ -82,13 +82,13 @@ impl DeskApp {
     }
 }
 
-impl Focusable for DeskApp {
+impl Focusable for YomuApp {
     fn focus_handle(&self, _: &App) -> FocusHandle {
         self.focus_handle.clone()
     }
 }
 
-impl Render for DeskApp {
+impl Render for YomuApp {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         div()
             .id("desk-root")
@@ -133,7 +133,7 @@ fn main() {
     let settings = SettingsStore::default_location().load();
 
     Application::new()
-        .with_assets(DeskAssets)
+        .with_assets(YomuAssets)
         .run(move |cx: &mut App| {
             assets::register_fonts(cx);
             keybindings::register_keybindings(cx);
@@ -142,7 +142,7 @@ fn main() {
             let options = WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
                 titlebar: Some(TitlebarOptions {
-                    title: Some("Desk Rust".into()),
+                    title: Some("Yomu".into()),
                     appears_transparent: false,
                     ..Default::default()
                 }),
@@ -150,7 +150,7 @@ fn main() {
             };
 
             let open_result =
-                cx.open_window(options, |window, cx| cx.new(|cx| DeskApp::new(window, cx)));
+                cx.open_window(options, |window, cx| cx.new(|cx| YomuApp::new(window, cx)));
 
             if let Err(err) = open_result {
                 error!("Failed to open GPUI window: {err}");
@@ -167,10 +167,10 @@ mod tests {
     #[gpui::test]
     fn headless_window_initializes_with_temp_store(cx: &mut TestAppContext) {
         let temp_path =
-            std::env::temp_dir().join(format!("desk_rust_gpui_test_{}.toml", std::process::id()));
+            std::env::temp_dir().join(format!("yomu_gpui_test_{}.toml", std::process::id()));
         let store = SettingsStore::at_path(&temp_path);
 
-        let window = cx.add_window(|window, cx| DeskApp::with_store(store, window, cx));
+        let window = cx.add_window(|window, cx| YomuApp::with_store(store, window, cx));
 
         window
             .read_with(cx, |app, _| {

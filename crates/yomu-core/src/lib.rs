@@ -1,4 +1,4 @@
-//! Pure domain models, errors, and state primitives for Desk Rust.
+//! Pure domain models, errors, and state primitives for Yomu.
 //!
 //! This crate is strictly UI-agnostic and must never depend on `gpui` or OS windowing crates.
 
@@ -9,5 +9,5 @@ pub mod error;
 /// Core application state and language primitives.
 pub mod state;
 
-pub use error::{DeskError, Result};
+pub use error::{Result, YomuError};
 pub use state::{AppInfo, AppState, Language, ThemeMode};

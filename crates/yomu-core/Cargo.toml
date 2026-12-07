@@ -1,5 +1,5 @@
 [package]
-name = "desk-core"
+name = "yomu-core"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -7,6 +7,11 @@ license.workspace = true
 [dependencies]
 thiserror.workspace = true
 serde.workspace = true
+zip.workspace = true
+roxmltree.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
 
 [lints]
 workspace = true

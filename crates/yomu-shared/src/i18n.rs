@@ -1,4 +1,4 @@
-use desk_core::Language;
+use yomu_core::Language;
 
 /// Localized UI strings for a given [`Language`].
 #[derive(Debug, Clone, Copy)]
@@ -26,8 +26,8 @@ impl Strings {
     pub fn for_language(lang: Language) -> Self {
         match lang {
             Language::En => Self {
-                app_title: "Desk Rust",
-                subtitle: "Native GPU-accelerated desktop base with Rust & GPUI",
+                app_title: "Yomu",
+                subtitle: "Native GPU-accelerated books, comics & manga reader",
                 counter_label: "Interactive State Counter",
                 increment: "Increment",
                 decrement: "Decrement",
@@ -36,8 +36,8 @@ impl Strings {
                 shortcuts_hint: "Shortcuts: + / - to update, R to reset, L to switch language",
             },
             Language::Pt => Self {
-                app_title: "Desk Rust",
-                subtitle: "Base nativa acelerada por GPU com Rust & GPUI",
+                app_title: "Yomu",
+                subtitle: "Leitor nativo acelerado por GPU para livros, comics e mangás",
                 counter_label: "Contador de Estado Interativo",
                 increment: "Incrementar",
                 decrement: "Decrementar",

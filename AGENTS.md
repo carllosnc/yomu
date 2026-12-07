@@ -1,16 +1,16 @@
-# AGENTS.md — Desk Rust
+# AGENTS.md — Yomu
 
-Technical specifications, operational standards, and architectural guidelines for AI coding agents working in the **Desk Rust** repository.
+Technical specifications, operational standards, and architectural guidelines for AI coding agents working in the **Yomu** repository.
 
 ---
 
 ## 1. Project Overview & Architecture
 
-**Desk Rust** is a modular, cross-platform desktop application base written in **Rust (Edition 2024)** using **GPUI** (`gpui`).
+**Yomu** is a modular, cross-platform native desktop reader for books, comics, and manga written in **Rust (Edition 2024)** using **GPUI** (`gpui`).
 
 ### Core Principles
 - **100% Native GPU-Accelerated GUI (Zero Webview)**: Direct rendering powered by `gpui`. Instant startup time and low memory footprint.
-- **Strict Layer Separation**: Pure domain logic (`desk-core`) is isolated from persistence/i18n (`desk-shared`) and UI (`desk-app`).
+- **Strict Layer Separation**: Pure domain logic (`yomu-core`) is isolated from persistence/i18n (`yomu-shared`) and UI (`yomu-app`).
 - **Embedded Assets**: Fonts (`Inter`, `JetBrains Mono`) and SVG icons are embedded at compile time via `gpui::AssetSource`, requiring zero external runtime asset files.
 
 ---
@@ -25,20 +25,20 @@ desk_rust/
 ├── rustfmt.toml               # Formatting rules
 ├── assets/                    # Application icons (ICO, PNG) and fonts
 ├── crates/
-│   ├── desk-core/             # Pure domain models, errors (thiserror), state logic
-│   ├── desk-shared/           # Persistent TOML settings & i18n (en, pt)
-│   └── desk-app/              # Native GPUI desktop app (window, theme, actions, views)
+│   ├── yomu-core/             # Pure domain models, library scanner, format readers, errors
+│   ├── yomu-shared/           # Persistent TOML settings, progress store & i18n (en, pt)
+│   └── yomu-app/              # Native GPUI desktop app (window, theme, actions, views)
 └── scripts/                   # Icon generation, ZIP bundler, Inno Setup installer
 ```
 
 ### Module Responsibilities & Boundary Rules
-1. **`crates/desk-core`**:
-   - Pure domain logic, error types (`DeskError`), and application state models.
+1. **`crates/yomu-core`**:
+   - Pure domain logic, error types (`YomuError`), library scanner, and format readers.
    - **MUST NOT** depend on `gpui` or OS windowing/UI crates.
-2. **`crates/desk-shared`**:
-   - Cross-cutting infrastructure: persistent user settings (`SettingsManager`), localization (`i18n`), and config path resolution (`dirs`).
+2. **`crates/yomu-shared`**:
+   - Cross-cutting infrastructure: persistent user settings (`SettingsStore`), reading progress (`ProgressStore`), localization (`i18n`), and config path resolution (`dirs`).
    - **MUST NOT** depend on `gpui`.
-3. **`crates/desk-app`**:
+3. **`crates/yomu-app`**:
    - Manages GPUI application lifecycle, `AssetSource`, design tokens (`theme.rs`), actions/keybindings, and UI views.
    - Must never execute blocking I/O on the main UI render thread.
 
@@ -69,7 +69,7 @@ cargo clippy --workspace --all-targets -- -D warnings
 powershell -ExecutionPolicy Bypass -File ./scripts/check.ps1
 
 # Run the GUI application
-cargo run -p desk-app
+cargo run -p yomu-app
 ```
 
 ---
@@ -80,7 +80,7 @@ cargo run -p desk-app
 - **Workspace Dependencies**: Declare shared dependencies in root `Cargo.toml` under `[workspace.dependencies]` and reference them in member crates with `{ workspace = true }`.
 - **Documentation**: `desk-core` and `desk-shared` enable `#![warn(missing_docs)]`. Document all `pub` types, fields, variants, and functions concisely.
 - **Error Handling**:
-  - Use `thiserror` for library error definitions (`DeskError`).
+  - Use `thiserror` for library error definitions (`YomuError`).
   - Do not use `unwrap()` or `expect()` in runtime code or within the UI render loop.
 - **Logging**:
   - Use `tracing` (`info!`, `warn!`, `debug!`, `error!`). Avoid raw `println!` in library crates.

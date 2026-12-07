@@ -2,8 +2,8 @@
 
 #![allow(dead_code)]
 
-use desk_core::ThemeMode;
 use gpui::{Hsla, Pixels, px, rgb, rgba};
+use yomu_core::ThemeMode;
 
 pub const ACCENT_HEX: u32 = 0x2fe50b;
 pub const BG_OLED_BLACK_HEX: u32 = 0x000000;

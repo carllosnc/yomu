@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-    Runs all quality, formatting, lint, test, and architecture checks for Desk Rust.
+    Runs all quality, formatting, lint, test, and architecture checks for Yomu.
 #>
 param (
     [int]$MaxLines = 500
@@ -46,8 +46,8 @@ try {
         throw "Files exceeding $MaxLines lines:`n - $($oversized -join "`n - ")"
     }
 
-    Write-Host "[5/5] Checking crate boundary rules (no gpui in desk-core / desk-shared)..." -ForegroundColor Cyan
-    foreach ($crate in @("desk-core", "desk-shared")) {
+    Write-Host "[5/5] Checking crate boundary rules (no gpui in yomu-core / yomu-shared)..." -ForegroundColor Cyan
+    foreach ($crate in @("yomu-core", "yomu-shared")) {
         $manifest = Get-Content (Join-Path $rootDir "crates\$crate\Cargo.toml") -Raw
         if ($manifest -match "(?m)^\s*gpui\b") {
             throw "Architecture violation: $crate must not depend on gpui."

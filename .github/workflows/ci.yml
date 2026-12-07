@@ -53,8 +53,8 @@ jobs:
             echo "$oversized"
             exit 1
           fi
-          if grep -E '^\s*gpui\b' crates/desk-core/Cargo.toml crates/desk-shared/Cargo.toml; then
-            echo "Architecture violation: desk-core and desk-shared must not depend on gpui."
+          if grep -E '^\s*gpui\b' crates/yomu-core/Cargo.toml crates/yomu-shared/Cargo.toml; then
+            echo "Architecture violation: yomu-core and yomu-shared must not depend on gpui."
             exit 1
           fi
 

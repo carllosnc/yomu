@@ -1,6 +1,6 @@
 use gpui::actions;
 
 actions!(
-    desk_app,
+    yomu_app,
     [Increment, Decrement, ResetCounter, ToggleLanguage, QuitApp,]
 );

@@ -62,7 +62,7 @@ pub struct AppInfo {
 impl Default for AppInfo {
     fn default() -> Self {
         Self {
-            name: "Desk Rust",
+            name: "Yomu",
             version: env!("CARGO_PKG_VERSION"),
         }
     }

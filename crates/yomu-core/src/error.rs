@@ -1,8 +1,8 @@
 use thiserror::Error;
 
-/// Canonical error type for `desk-core` and downstream crates.
+/// Canonical error type for `yomu-core` and downstream crates.
 #[derive(Debug, Error)]
-pub enum DeskError {
+pub enum YomuError {
     /// Failed to read or write configuration files.
     #[error("configuration I/O error: {0}")]
     ConfigIo(#[from] std::io::Error),
@@ -16,5 +16,5 @@ pub enum DeskError {
     InvalidState(String),
 }
 
-/// Convenience `Result` alias using [`DeskError`].
-pub type Result<T> = std::result::Result<T, DeskError>;
+/// Convenience `Result` alias using [`YomuError`].
+pub type Result<T> = std::result::Result<T, YomuError>;
