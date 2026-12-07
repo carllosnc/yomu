@@ -4,7 +4,7 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use gpui::{IntoElement, ParentElement, RenderImage, Styled, div};
+use gpui::{IntoElement, ParentElement, RenderImage, ScrollHandle, Styled, Task, div, px};
 use image::{Frame, RgbaImage};
 use smallvec::smallvec;
 use yomu_core::{
@@ -18,6 +18,7 @@ use crate::theme;
 pub(super) const ANIM_TICK_MS: u64 = 16;
 const ZOOM_ANIM_DURATION: Duration = Duration::from_millis(140);
 const SLIDE_ANIM_DURATION: Duration = Duration::from_millis(160);
+const SCROLL_ANIM_DURATION: Duration = Duration::from_millis(140);
 
 pub(super) fn ease_out_cubic(t: f32) -> f32 {
     let clamped = t.clamp(0.0, 1.0);
@@ -67,6 +68,82 @@ impl SlideAnim {
         let t = (elapsed.as_secs_f32() / SLIDE_ANIM_DURATION.as_secs_f32()).clamp(0.0, 1.0);
         let eased = ease_out_cubic(t);
         (self.direction * 36.0 * (1.0 - eased), t >= 1.0)
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct ScrollAnim {
+    from_y: f32,
+    pub(super) to_y: f32,
+    started_at: Instant,
+}
+
+impl ScrollAnim {
+    pub(super) fn new(from_y: f32, to_y: f32) -> Self {
+        Self {
+            from_y,
+            to_y,
+            started_at: Instant::now(),
+        }
+    }
+
+    pub(super) fn value_at(&self, now: Instant) -> (f32, bool) {
+        let elapsed = now.saturating_duration_since(self.started_at);
+        let t = (elapsed.as_secs_f32() / SCROLL_ANIM_DURATION.as_secs_f32()).clamp(0.0, 1.0);
+        let eased = ease_out_cubic(t);
+        (self.from_y + (self.to_y - self.from_y) * eased, t >= 1.0)
+    }
+}
+
+#[derive(Default)]
+pub(super) struct ReaderAnims {
+    pub(super) zoom: Option<ZoomAnim>,
+    pub(super) slide: Option<SlideAnim>,
+    pub(super) scroll: Option<ScrollAnim>,
+    pub(super) task: Option<Task<()>>,
+}
+
+impl ReaderAnims {
+    pub(super) fn is_active(&self) -> bool {
+        self.zoom.is_some() || self.slide.is_some() || self.scroll.is_some()
+    }
+
+    pub(super) fn eval_zoom(&mut self, base: ZoomMode, now: Instant) -> ZoomMode {
+        match self.zoom {
+            Some(anim) => {
+                let (val, done) = anim.value_at(now);
+                if done {
+                    self.zoom = None;
+                }
+                ZoomMode::Custom(val)
+            }
+            None => base,
+        }
+    }
+
+    pub(super) fn eval_slide(&mut self, now: Instant) -> f32 {
+        match self.slide {
+            Some(anim) => {
+                let (offset, done) = anim.offset_at(now);
+                if done {
+                    self.slide = None;
+                }
+                offset
+            }
+            None => 0.0,
+        }
+    }
+
+    pub(super) fn eval_scroll(&mut self, handle: &ScrollHandle, now: Instant) {
+        if let Some(anim) = self.scroll {
+            let (y, done) = anim.value_at(now);
+            let mut offset = handle.offset();
+            offset.y = px(y);
+            handle.set_offset(offset);
+            if done {
+                self.scroll = None;
+            }
+        }
     }
 }
 
@@ -216,5 +293,15 @@ mod tests {
         assert!((s0 - 36.0).abs() < 1e-3 && !sdone0);
         let (s1, sdone1) = slide.offset_at(t0 + SLIDE_ANIM_DURATION);
         assert!(s1.abs() < 1e-4 && sdone1);
+
+        let scroll = ScrollAnim {
+            from_y: 0.0,
+            to_y: -72.0,
+            started_at: t0,
+        };
+        let (y0, ydone0) = scroll.value_at(t0);
+        assert!(y0.abs() < 1e-4 && !ydone0);
+        let (y1, ydone1) = scroll.value_at(t0 + SCROLL_ANIM_DURATION);
+        assert!((y1 - (-72.0)).abs() < 1e-4 && ydone1);
     }
 }

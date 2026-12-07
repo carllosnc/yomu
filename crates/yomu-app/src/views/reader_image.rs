@@ -10,15 +10,15 @@ use std::time::{Duration, Instant};
 use gpui::{
     ClipboardItem, Context, EventEmitter, InteractiveElement, IntoElement, ObjectFit,
     ParentElement, Point, Render, RenderImage, ScrollHandle, ScrollWheelEvent, SharedString,
-    StatefulInteractiveElement, Styled, StyledImage, Task, Window, canvas, div, img, px,
+    StatefulInteractiveElement, Styled, StyledImage, Window, canvas, div, img, px,
 };
 use yomu_core::{LibraryItem, PageLayout, ReadingDirection, ZoomMode};
 use yomu_shared::{ReadingPosition, ReadingProgress, Strings};
 
 use crate::theme;
 use crate::views::page_source::{
-    ANIM_TICK_MS, PageSource, SlideAnim, ZoomAnim, build_image_progress, compute_page_draw_size,
-    loading_page_placeholder,
+    ANIM_TICK_MS, PageSource, ReaderAnims, ScrollAnim, SlideAnim, ZoomAnim, build_image_progress,
+    compute_page_draw_size, loading_page_placeholder,
 };
 use crate::views::pdf_overlay::PdfSelectionState;
 
@@ -47,9 +47,7 @@ pub struct ImageReaderView {
     pub(super) direction: ReadingDirection,
     pub(super) layout: PageLayout,
     pub(super) zoom: ZoomMode,
-    zoom_anim: Option<ZoomAnim>,
-    slide_anim: Option<SlideAnim>,
-    anim_task: Option<Task<()>>,
+    anims: ReaderAnims,
     scroll_handle: ScrollHandle,
     viewport_size: Rc<Cell<(f32, f32)>>,
     pages_cache: HashMap<usize, Arc<RenderImage>>,
@@ -95,9 +93,7 @@ impl ImageReaderView {
             direction,
             layout,
             zoom: ZoomMode::FitPage,
-            zoom_anim: None,
-            slide_anim: None,
-            anim_task: None,
+            anims: ReaderAnims::default(),
             scroll_handle: ScrollHandle::new(),
             viewport_size: Rc::new(Cell::new((900.0, 600.0))),
             pages_cache: HashMap::new(),
@@ -148,8 +144,8 @@ impl ImageReaderView {
         if next != self.current_page {
             self.current_page = next;
             self.pdf_selection.clear();
-            self.scroll_handle.set_offset(Point::default());
-            self.slide_anim = Some(SlideAnim::new(1.0));
+            self.reset_scroll();
+            self.anims.slide = Some(SlideAnim::new(1.0));
             self.ensure_anim_loop(cx);
             self.prefetch_around_current(cx);
             self.emit_progress(cx);
@@ -166,8 +162,8 @@ impl ImageReaderView {
         if prev != self.current_page {
             self.current_page = prev;
             self.pdf_selection.clear();
-            self.scroll_handle.set_offset(Point::default());
-            self.slide_anim = Some(SlideAnim::new(-1.0));
+            self.reset_scroll();
+            self.anims.slide = Some(SlideAnim::new(-1.0));
             self.ensure_anim_loop(cx);
             self.prefetch_around_current(cx);
             self.emit_progress(cx);
@@ -209,15 +205,20 @@ impl ImageReaderView {
             ZoomMode::FitWidth => ZoomMode::Custom(1.0),
             _ => ZoomMode::FitPage,
         };
-        self.scroll_handle.set_offset(Point::default());
+        self.reset_scroll();
         cx.notify();
     }
 
     /// Resets zoom to `FitPage`.
     pub fn reset_zoom(&mut self, cx: &mut Context<Self>) {
         self.zoom = ZoomMode::FitPage;
-        self.scroll_handle.set_offset(Point::default());
+        self.reset_scroll();
         cx.notify();
+    }
+
+    fn reset_scroll(&mut self) {
+        self.anims.scroll = None;
+        self.scroll_handle.set_offset(Point::default());
     }
 
     /// Copies currently selected PDF text (if any) to the OS clipboard.
@@ -227,13 +228,22 @@ impl ImageReaderView {
         }
     }
 
-    /// Scrolls the page viewport vertically by `dy` logical pixels.
+    /// Smoothly scrolls the page viewport vertically by `dy` logical pixels.
     pub fn scroll_by(&mut self, dy: f32, cx: &mut Context<Self>) {
-        let mut offset = self.scroll_handle.offset();
+        let now = Instant::now();
+        let current_y = self
+            .anims
+            .scroll
+            .map(|a| a.value_at(now).0)
+            .unwrap_or_else(|| f32::from(self.scroll_handle.offset().y));
+        let base_y = self.anims.scroll.map(|a| a.to_y).unwrap_or(current_y);
         let max_y = f32::from(self.scroll_handle.max_offset().height).max(0.0);
-        let next_y = (f32::from(offset.y) + dy).clamp(-max_y, 0.0);
-        offset.y = px(next_y);
-        self.scroll_handle.set_offset(offset);
+        let next_y = (base_y + dy).clamp(-max_y, 0.0);
+        if (next_y - current_y).abs() < 0.5 {
+            return;
+        }
+        self.anims.scroll = Some(ScrollAnim::new(current_y, next_y));
+        self.ensure_anim_loop(cx);
         cx.notify();
     }
 
@@ -247,40 +257,42 @@ impl ImageReaderView {
     fn apply_zoom_factor(&mut self, factor: f32, cx: &mut Context<Self>) {
         let now = Instant::now();
         let current_visual = self
-            .zoom_anim
+            .anims
+            .zoom
             .map(|a| a.value_at(now).0)
             .unwrap_or_else(|| self.zoom_scale());
         let old = self.zoom_scale();
         let next = (old * factor).clamp(0.25, 4.0);
         let ratio = next / old;
+        self.anims.scroll = None;
         let offset = self.scroll_handle.offset();
         self.scroll_handle.set_offset(Point::new(
             px(f32::from(offset.x) * ratio),
             px(f32::from(offset.y) * ratio),
         ));
         self.zoom = ZoomMode::Custom(next);
-        self.zoom_anim = Some(ZoomAnim::new(current_visual, next));
+        self.anims.zoom = Some(ZoomAnim::new(current_visual, next));
         self.ensure_anim_loop(cx);
         cx.notify();
     }
 
     fn ensure_anim_loop(&mut self, cx: &mut Context<Self>) {
-        if self.anim_task.is_some() {
+        if self.anims.task.is_some() {
             return;
         }
         let executor = cx.background_executor().clone();
-        self.anim_task = Some(cx.spawn(async move |this, cx| {
+        self.anims.task = Some(cx.spawn(async move |this, cx| {
             loop {
                 executor.timer(Duration::from_millis(ANIM_TICK_MS)).await;
                 let keep_going = this
                     .update(cx, |view, cx| {
                         cx.notify();
-                        view.zoom_anim.is_some() || view.slide_anim.is_some()
+                        view.anims.is_active()
                     })
                     .unwrap_or(false);
                 if !keep_going {
                     let _ = this.update(cx, |view, _| {
-                        view.anim_task = None;
+                        view.anims.task = None;
                     });
                     break;
                 }
@@ -297,6 +309,8 @@ impl ImageReaderView {
             } else if dy < 0.0 {
                 self.apply_zoom_factor(1.0 / 1.08, cx);
             }
+        } else {
+            self.anims.scroll = None;
         }
     }
 
@@ -424,26 +438,9 @@ impl Render for ImageReaderView {
         .inset_0();
 
         let now = Instant::now();
-        let effective_zoom = match self.zoom_anim {
-            Some(anim) => {
-                let (val, done) = anim.value_at(now);
-                if done {
-                    self.zoom_anim = None;
-                }
-                ZoomMode::Custom(val)
-            }
-            None => self.zoom,
-        };
-        let slide_offset = match self.slide_anim {
-            Some(anim) => {
-                let (offset, done) = anim.offset_at(now);
-                if done {
-                    self.slide_anim = None;
-                }
-                offset
-            }
-            None => 0.0,
-        };
+        let effective_zoom = self.anims.eval_zoom(self.zoom, now);
+        let slide_offset = self.anims.eval_slide(now);
+        self.anims.eval_scroll(&self.scroll_handle, now);
 
         let body_inner = if let Some(err) = &self.error {
             div()
