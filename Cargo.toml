@@ -29,6 +29,10 @@ image = { version = "0.25", default-features = false, features = ["png", "jpeg",
 roxmltree = "0.20"
 sha2 = "0.10"
 tempfile = "3"
+hayro = "0.9"
+unrar = "0.5"
+sevenz-rust = "0.6"
+tar = "0.4"
 
 [profile.dev]
 opt-level = 2

@@ -14,8 +14,16 @@ use crate::natural_sort::natural_cmp;
 pub enum MediaFormat {
     /// Comic Book ZIP archive (`.cbz` or `.zip`).
     Cbz,
+    /// Comic Book RAR archive (`.cbr` or `.rar`).
+    Cbr,
+    /// Comic Book 7z archive (`.cb7` or `.7z`).
+    Cb7,
+    /// Comic Book TAR archive (`.cbt` or `.tar`).
+    Cbt,
     /// Directory containing image files directly.
     ImageFolder,
+    /// PDF document (`.pdf`).
+    Pdf,
     /// EPUB e-book (`.epub`).
     Epub,
     /// Plain text file (`.txt`).
@@ -30,6 +38,10 @@ impl MediaFormat {
         let ext = path.extension()?.to_str()?.to_ascii_lowercase();
         match ext.as_str() {
             "cbz" | "zip" => Some(Self::Cbz),
+            "cbr" | "rar" => Some(Self::Cbr),
+            "cb7" | "7z" => Some(Self::Cb7),
+            "cbt" | "tar" => Some(Self::Cbt),
+            "pdf" => Some(Self::Pdf),
             "epub" => Some(Self::Epub),
             "txt" => Some(Self::Txt),
             "md" | "markdown" => Some(Self::Md),
@@ -40,7 +52,9 @@ impl MediaFormat {
     /// Returns the coarse [`MediaKind`] for this format.
     pub fn kind(self) -> MediaKind {
         match self {
-            Self::Cbz | Self::ImageFolder => MediaKind::Comic,
+            Self::Cbz | Self::Cbr | Self::Cb7 | Self::Cbt | Self::ImageFolder | Self::Pdf => {
+                MediaKind::Comic
+            }
             Self::Epub | Self::Txt | Self::Md => MediaKind::Book,
         }
     }
@@ -282,5 +296,27 @@ mod tests {
         let tree = LibraryScanner::scan(&[root.to_path_buf()]).expect("scan");
         assert!(tree.roots[0].subcategories.is_empty());
         assert!(tree.roots[0].items.is_empty());
+    }
+
+    #[test]
+    fn scanner_recognizes_cbr_cb7_cbt_and_pdf() {
+        let dir = TempDir::new().expect("tempdir");
+        let root = dir.path();
+        fs::write(root.join("a.cbr"), b"rar").expect("write");
+        fs::write(root.join("b.cb7"), b"7z").expect("write");
+        fs::write(root.join("c.cbt"), b"tar").expect("write");
+        fs::write(root.join("d.pdf"), b"pdf").expect("write");
+
+        let tree = LibraryScanner::scan(&[root.to_path_buf()]).expect("scan");
+        let formats: Vec<MediaFormat> = tree.roots[0].items.iter().map(|i| i.format).collect();
+        assert_eq!(
+            formats,
+            vec![
+                MediaFormat::Cbr,
+                MediaFormat::Cb7,
+                MediaFormat::Cbt,
+                MediaFormat::Pdf
+            ]
+        );
     }
 }
