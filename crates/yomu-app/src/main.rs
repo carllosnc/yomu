@@ -4,48 +4,69 @@ mod actions;
 mod assets;
 #[allow(dead_code)]
 mod components;
-#[allow(dead_code)]
 mod cover_cache;
 mod keybindings;
 mod logging;
 mod theme;
-#[allow(dead_code)]
 mod views;
 
 use std::time::Duration;
 
 use gpui::{
-    App, AppContext, Application, Bounds, Context, FocusHandle, Focusable, FontWeight,
+    App, AppContext, Application, Bounds, Context, Entity, FocusHandle, Focusable,
     InteractiveElement, IntoElement, ParentElement, Point, Render, Size, Styled, Subscription,
     Task, TitlebarOptions, Window, WindowBounds, WindowOptions, div, px, size,
 };
 use tracing::{error, warn};
-use yomu_shared::{AppSettings, SettingsStore};
+use yomu_shared::{AppSettings, ProgressMap, ProgressStore, SettingsStore, Strings, item_key};
 
-use crate::actions::QuitApp;
+use crate::actions::{
+    BackToLibrary, NextPage, PrevPage, QuitApp, ResetZoom, ToggleDirection, ToggleFullscreen,
+    ToggleLanguage, ToggleLayout, ZoomIn, ZoomOut,
+};
 use crate::assets::{UI_FONT_FAMILY, YomuAssets};
+use crate::cover_cache::CoverCache;
+use crate::views::{
+    AddRootEvent, LibraryView, OpenItemEvent, ProgressSavedEvent, ReaderBackEvent,
+    ReaderPrefsEvent, ReaderView,
+};
 
 const BOUNDS_SAVE_DEBOUNCE: Duration = Duration::from_millis(350);
 
 struct YomuApp {
     settings_store: SettingsStore,
     settings: AppSettings,
+    progress_store: ProgressStore,
+    progress_map: ProgressMap,
+    library_view: Entity<LibraryView>,
+    reader_view: Option<Entity<ReaderView>>,
     focus_handle: FocusHandle,
     _bounds_sub: Subscription,
     save_task: Option<Task<()>>,
+    progress_save_task: Option<Task<()>>,
 }
 
 impl YomuApp {
     fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        Self::with_store(SettingsStore::default_location(), window, cx)
+        Self::with_stores(
+            SettingsStore::default_location(),
+            ProgressStore::default_location(),
+            CoverCache::default_location(),
+            window,
+            cx,
+        )
     }
 
-    fn with_store(
+    fn with_stores(
         settings_store: SettingsStore,
+        progress_store: ProgressStore,
+        cover_cache: CoverCache,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
         let settings = settings_store.load();
+        let progress_map = progress_store.load();
+        let strings = Strings::for_language(settings.language);
         let focus_handle = cx.focus_handle();
         focus_handle.focus(window);
 
@@ -58,12 +79,81 @@ impl YomuApp {
             this.schedule_settings_save(cx);
         });
 
+        let roots = settings.library_roots.clone();
+        let progress_clone = progress_map.clone();
+        let library_view =
+            cx.new(|cx| LibraryView::new(roots, progress_clone, cover_cache, strings, cx));
+
+        cx.subscribe(&library_view, |this, _, ev: &OpenItemEvent, cx| {
+            this.open_reader(ev, cx);
+        })
+        .detach();
+
+        cx.subscribe(&library_view, |this, _, ev: &AddRootEvent, cx| {
+            if !this.settings.library_roots.contains(&ev.root) {
+                this.settings.library_roots.push(ev.root.clone());
+                this.schedule_settings_save(cx);
+                let roots = this.settings.library_roots.clone();
+                this.library_view
+                    .update(cx, |lib, cx| lib.scan_libraries(roots, cx));
+            }
+        })
+        .detach();
+
         Self {
             settings_store,
             settings,
+            progress_store,
+            progress_map,
+            library_view,
+            reader_view: None,
             focus_handle,
             _bounds_sub: bounds_sub,
             save_task: None,
+            progress_save_task: None,
+        }
+    }
+
+    fn open_reader(&mut self, ev: &OpenItemEvent, cx: &mut Context<Self>) {
+        let key = item_key(ev.root.as_deref(), &ev.item.path);
+        let initial = self.progress_map.items.get(&key).cloned();
+        let strings = Strings::for_language(self.settings.language);
+        let settings_snapshot = self.settings.clone();
+        let item = ev.item.clone();
+
+        let reader =
+            cx.new(|cx| ReaderView::open(item, key, initial, &settings_snapshot, strings, cx));
+
+        cx.subscribe(&reader, |this, _, _: &ReaderBackEvent, cx| {
+            this.close_reader(cx);
+        })
+        .detach();
+
+        cx.subscribe(&reader, |this, _, ev: &ProgressSavedEvent, cx| {
+            this.progress_map
+                .items
+                .insert(ev.key.clone(), ev.progress.clone());
+            this.schedule_progress_save(cx);
+        })
+        .detach();
+
+        cx.subscribe(&reader, |this, _, ev: &ReaderPrefsEvent, cx| {
+            this.settings.reader_font_size = ev.font_size;
+            this.settings.reader_theme = ev.reader_theme;
+            this.schedule_settings_save(cx);
+        })
+        .detach();
+
+        self.reader_view = Some(reader);
+        cx.notify();
+    }
+
+    fn close_reader(&mut self, cx: &mut Context<Self>) {
+        if self.reader_view.take().is_some() {
+            let progress = self.progress_map.clone();
+            self.library_view
+                .update(cx, |lib, cx| lib.set_progress(progress, cx));
+            cx.notify();
         }
     }
 
@@ -76,13 +166,91 @@ impl YomuApp {
             executor.timer(BOUNDS_SAVE_DEBOUNCE).await;
             let result = executor.spawn(async move { store.save(&snapshot) }).await;
             if let Err(err) = result {
-                warn!("Failed to persist window settings: {err}");
+                warn!("Failed to persist settings: {err}");
+            }
+        }));
+    }
+
+    fn schedule_progress_save(&mut self, cx: &mut Context<Self>) {
+        let store = self.progress_store.clone();
+        let snapshot = self.progress_map.clone();
+        let executor = cx.background_executor().clone();
+
+        self.progress_save_task = Some(cx.spawn(async move |_, _| {
+            executor.timer(BOUNDS_SAVE_DEBOUNCE).await;
+            let result = executor.spawn(async move { store.save(&snapshot) }).await;
+            if let Err(err) = result {
+                warn!("Failed to persist reading progress: {err}");
             }
         }));
     }
 
     fn on_quit(&mut self, _: &QuitApp, _: &mut Window, cx: &mut Context<Self>) {
         cx.quit();
+    }
+
+    fn on_back(&mut self, _: &BackToLibrary, _: &mut Window, cx: &mut Context<Self>) {
+        self.close_reader(cx);
+    }
+
+    fn on_toggle_fullscreen(
+        &mut self,
+        _: &ToggleFullscreen,
+        window: &mut Window,
+        _: &mut Context<Self>,
+    ) {
+        window.toggle_fullscreen();
+    }
+
+    fn on_toggle_language(&mut self, _: &ToggleLanguage, _: &mut Window, cx: &mut Context<Self>) {
+        self.settings.language = self.settings.language.toggle();
+        let strings = Strings::for_language(self.settings.language);
+        self.library_view
+            .update(cx, |lib, cx| lib.set_strings(strings, cx));
+        self.schedule_settings_save(cx);
+        cx.notify();
+    }
+
+    fn on_next_page(&mut self, _: &NextPage, _: &mut Window, cx: &mut Context<Self>) {
+        if let Some(reader) = &self.reader_view {
+            reader.update(cx, |r, cx| r.next_page(cx));
+        }
+    }
+
+    fn on_prev_page(&mut self, _: &PrevPage, _: &mut Window, cx: &mut Context<Self>) {
+        if let Some(reader) = &self.reader_view {
+            reader.update(cx, |r, cx| r.prev_page(cx));
+        }
+    }
+
+    fn on_toggle_direction(&mut self, _: &ToggleDirection, _: &mut Window, cx: &mut Context<Self>) {
+        if let Some(reader) = &self.reader_view {
+            reader.update(cx, |r, cx| r.toggle_direction(cx));
+        }
+    }
+
+    fn on_toggle_layout(&mut self, _: &ToggleLayout, _: &mut Window, cx: &mut Context<Self>) {
+        if let Some(reader) = &self.reader_view {
+            reader.update(cx, |r, cx| r.toggle_layout(cx));
+        }
+    }
+
+    fn on_zoom_in(&mut self, _: &ZoomIn, _: &mut Window, cx: &mut Context<Self>) {
+        if let Some(reader) = &self.reader_view {
+            reader.update(cx, |r, cx| r.zoom_in(cx));
+        }
+    }
+
+    fn on_zoom_out(&mut self, _: &ZoomOut, _: &mut Window, cx: &mut Context<Self>) {
+        if let Some(reader) = &self.reader_view {
+            reader.update(cx, |r, cx| r.zoom_out(cx));
+        }
+    }
+
+    fn on_reset_zoom(&mut self, _: &ResetZoom, _: &mut Window, cx: &mut Context<Self>) {
+        if let Some(reader) = &self.reader_view {
+            reader.update(cx, |r, cx| r.reset_zoom(cx));
+        }
     }
 }
 
@@ -94,23 +262,34 @@ impl Focusable for YomuApp {
 
 impl Render for YomuApp {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let active_view = if let Some(reader) = &self.reader_view {
+            div().size_full().child(reader.clone()).into_any_element()
+        } else {
+            div()
+                .size_full()
+                .child(self.library_view.clone())
+                .into_any_element()
+        };
+
         div()
-            .id("desk-root")
+            .id("yomu-root")
             .track_focus(&self.focus_handle)
             .on_action(cx.listener(Self::on_quit))
+            .on_action(cx.listener(Self::on_back))
+            .on_action(cx.listener(Self::on_toggle_fullscreen))
+            .on_action(cx.listener(Self::on_toggle_language))
+            .on_action(cx.listener(Self::on_next_page))
+            .on_action(cx.listener(Self::on_prev_page))
+            .on_action(cx.listener(Self::on_toggle_direction))
+            .on_action(cx.listener(Self::on_toggle_layout))
+            .on_action(cx.listener(Self::on_zoom_in))
+            .on_action(cx.listener(Self::on_zoom_out))
+            .on_action(cx.listener(Self::on_reset_zoom))
             .size_full()
-            .flex()
-            .items_center()
-            .justify_center()
             .bg(theme::bg_oled_black())
             .text_color(theme::text_primary())
             .font_family(UI_FONT_FAMILY)
-            .child(
-                div()
-                    .text_2xl()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child("Hello, World!"),
-            )
+            .child(active_view)
     }
 }
 
@@ -167,22 +346,25 @@ fn main() {
 mod tests {
     use super::*;
     use gpui::TestAppContext;
+    use tempfile::TempDir;
 
     #[gpui::test]
     fn headless_window_initializes_with_temp_store(cx: &mut TestAppContext) {
-        let temp_path =
-            std::env::temp_dir().join(format!("yomu_gpui_test_{}.toml", std::process::id()));
-        let store = SettingsStore::at_path(&temp_path);
+        let dir = TempDir::new().expect("tempdir");
+        let settings_store = SettingsStore::at_path(dir.path().join("settings.toml"));
+        let progress_store = ProgressStore::at_path(dir.path().join("progress.toml"));
+        let cover_cache = CoverCache::at_dir(dir.path().join("covers"));
 
-        let window = cx.add_window(|window, cx| YomuApp::with_store(store, window, cx));
+        let window = cx.add_window(|window, cx| {
+            YomuApp::with_stores(settings_store, progress_store, cover_cache, window, cx)
+        });
 
         window
             .read_with(cx, |app, _| {
                 assert_eq!(app.settings.window_width, 960.0);
                 assert_eq!(app.settings.window_height, 640.0);
+                assert!(app.reader_view.is_none());
             })
             .expect("window should be readable");
-
-        let _ = std::fs::remove_file(&temp_path);
     }
 }

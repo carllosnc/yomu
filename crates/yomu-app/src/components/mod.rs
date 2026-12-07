@@ -6,4 +6,4 @@ pub mod book_card;
 pub mod button;
 
 pub use book_card::book_card;
-pub use button::{ButtonVariant, action_button};
+pub use button::{ButtonVariant, action_button, hud_icon_btn, hud_pill_btn};

@@ -54,3 +54,54 @@ pub fn action_button(
         ButtonVariant::Secondary => base,
     }
 }
+
+/// Renders a compact icon-only HUD button.
+pub fn hud_icon_btn<F>(
+    id: &'static str,
+    icon_path: &'static str,
+    on_click: F,
+) -> gpui::Stateful<gpui::Div>
+where
+    F: Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+{
+    div()
+        .id(id)
+        .cursor_pointer()
+        .p_1p5()
+        .rounded(theme::radius_md())
+        .bg(theme::surface_med())
+        .hover(|s| s.bg(theme::surface_high()))
+        .on_click(on_click)
+        .child(icon(icon_path, 14.0, theme::text_primary()))
+}
+
+/// Renders a compact pill HUD button with optional leading icon.
+pub fn hud_pill_btn<F>(
+    id: &'static str,
+    label: &'static str,
+    icon_path: Option<&'static str>,
+    on_click: F,
+) -> gpui::Stateful<gpui::Div>
+where
+    F: Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+{
+    let mut btn = div()
+        .id(id)
+        .cursor_pointer()
+        .px_2()
+        .py_1()
+        .rounded(theme::radius_md())
+        .bg(theme::surface_med())
+        .hover(|s| s.bg(theme::surface_high()))
+        .flex()
+        .items_center()
+        .gap_1()
+        .text_xs()
+        .font_weight(FontWeight::BOLD)
+        .text_color(theme::text_primary())
+        .on_click(on_click);
+    if let Some(path) = icon_path {
+        btn = btn.child(icon(path, 13.0, theme::text_primary()));
+    }
+    btn.child(label)
+}
