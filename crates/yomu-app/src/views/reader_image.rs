@@ -465,7 +465,9 @@ impl Render for ImageReaderView {
                 self.current_page + 1
             };
             div()
+                .id("double-page-scroll")
                 .flex_1()
+                .overflow_scroll()
                 .flex()
                 .items_center()
                 .justify_center()
@@ -476,7 +478,9 @@ impl Render for ImageReaderView {
                 .into_any_element()
         } else {
             div()
+                .id("single-page-scroll")
                 .flex_1()
+                .overflow_scroll()
                 .flex()
                 .items_center()
                 .justify_center()

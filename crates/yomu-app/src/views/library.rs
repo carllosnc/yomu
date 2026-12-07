@@ -1,7 +1,7 @@
 //! Library view: OS folder category sidebar, search, and cover grid.
 
 use std::collections::{HashMap, HashSet};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use gpui::{
     Context, EventEmitter, FontWeight, InteractiveElement, IntoElement, ParentElement,
@@ -16,6 +16,7 @@ use crate::assets::{
 use crate::components::{ButtonVariant, action_button, book_card};
 use crate::cover_cache::CoverCache;
 use crate::theme;
+use crate::views::{collect_node_items, find_category};
 
 /// Emitted when the user clicks an item to open it in the reader.
 #[derive(Debug, Clone)]
@@ -355,48 +356,24 @@ impl Render for LibraryView {
                     .flex()
                     .flex_col()
                     .gap_1()
-                    .child(
-                        div()
-                            .id("filter-all")
-                            .cursor_pointer()
-                            .px_2p5()
-                            .py_1p5()
-                            .rounded(theme::radius_md())
-                            .bg(if self.filter == LibraryFilter::All {
-                                theme::surface_med()
-                            } else {
-                                gpui::transparent_black()
-                            })
-                            .hover(|st| st.bg(theme::surface_med()))
-                            .text_sm()
-                            .text_color(theme::text_primary())
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.filter = LibraryFilter::All;
-                                cx.notify();
-                            }))
-                            .child(s.all_items),
-                    )
-                    .child(
-                        div()
-                            .id("filter-recent")
-                            .cursor_pointer()
-                            .px_2p5()
-                            .py_1p5()
-                            .rounded(theme::radius_md())
-                            .bg(if self.filter == LibraryFilter::Recent {
-                                theme::surface_med()
-                            } else {
-                                gpui::transparent_black()
-                            })
-                            .hover(|st| st.bg(theme::surface_med()))
-                            .text_sm()
-                            .text_color(theme::text_primary())
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.filter = LibraryFilter::Recent;
-                                cx.notify();
-                            }))
-                            .child(s.recent_items),
-                    ),
+                    .child(filter_row(
+                        "filter-all",
+                        s.all_items,
+                        self.filter == LibraryFilter::All,
+                        cx.listener(|this, _, _, cx| {
+                            this.filter = LibraryFilter::All;
+                            cx.notify();
+                        }),
+                    ))
+                    .child(filter_row(
+                        "filter-recent",
+                        s.recent_items,
+                        self.filter == LibraryFilter::Recent,
+                        cx.listener(|this, _, _, cx| {
+                            this.filter = LibraryFilter::Recent;
+                            cx.notify();
+                        }),
+                    )),
             )
             .child(
                 div()
@@ -482,27 +459,29 @@ impl Render for LibraryView {
     }
 }
 
-fn collect_node_items(
-    node: &CategoryNode,
-    root: &Path,
-    out: &mut Vec<(LibraryItem, Option<PathBuf>)>,
-) {
-    for item in &node.items {
-        out.push((item.clone(), Some(root.to_path_buf())));
-    }
-    for sub in &node.subcategories {
-        collect_node_items(sub, root, out);
-    }
-}
-
-fn find_category<'a>(node: &'a CategoryNode, target: &Path) -> Option<&'a CategoryNode> {
-    if node.path == target {
-        return Some(node);
-    }
-    for sub in &node.subcategories {
-        if let Some(found) = find_category(sub, target) {
-            return Some(found);
-        }
-    }
-    None
+fn filter_row<F>(
+    id: &'static str,
+    label: &'static str,
+    selected: bool,
+    on_click: F,
+) -> gpui::Stateful<gpui::Div>
+where
+    F: Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App) + 'static,
+{
+    div()
+        .id(id)
+        .cursor_pointer()
+        .px_2p5()
+        .py_1p5()
+        .rounded(theme::radius_md())
+        .bg(if selected {
+            theme::surface_med()
+        } else {
+            gpui::transparent_black()
+        })
+        .hover(|st| st.bg(theme::surface_med()))
+        .text_sm()
+        .text_color(theme::text_primary())
+        .on_click(on_click)
+        .child(label)
 }

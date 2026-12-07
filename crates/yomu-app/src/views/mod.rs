@@ -9,3 +9,31 @@ pub use library::{AddRootEvent, LibraryView, OpenItemEvent};
 pub use reader::{ProgressSavedEvent, ReaderView};
 pub use reader_image::ReaderBackEvent;
 pub use reader_text::ReaderPrefsEvent;
+
+use std::path::{Path, PathBuf};
+use yomu_core::{CategoryNode, LibraryItem};
+
+pub(super) fn collect_node_items(
+    node: &CategoryNode,
+    root: &Path,
+    out: &mut Vec<(LibraryItem, Option<PathBuf>)>,
+) {
+    for item in &node.items {
+        out.push((item.clone(), Some(root.to_path_buf())));
+    }
+    for sub in &node.subcategories {
+        collect_node_items(sub, root, out);
+    }
+}
+
+pub(super) fn find_category<'a>(node: &'a CategoryNode, target: &Path) -> Option<&'a CategoryNode> {
+    if node.path == target {
+        return Some(node);
+    }
+    for sub in &node.subcategories {
+        if let Some(found) = find_category(sub, target) {
+            return Some(found);
+        }
+    }
+    None
+}

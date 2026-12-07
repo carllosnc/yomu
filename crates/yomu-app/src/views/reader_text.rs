@@ -12,6 +12,7 @@ use yomu_core::{Chapter, LibraryItem, TextBlock, TextBookReader, TocEntry};
 use yomu_shared::{AppSettings, ReaderTheme, ReadingPosition, ReadingProgress, Strings};
 
 use crate::assets::{ICON_ARROW_LEFT, ICON_ARROW_RIGHT, ICON_BOOK, ICON_MINUS, ICON_PLUS, icon};
+use crate::components::{hud_icon_btn, hud_pill_btn};
 use crate::theme::{self, ReaderColors};
 use crate::views::reader_image::ReaderBackEvent;
 
@@ -278,81 +279,42 @@ impl Render for TextReaderView {
                     .flex()
                     .items_center()
                     .gap_2()
-                    .child(
-                        div()
-                            .id("toc-toggle-btn")
-                            .cursor_pointer()
-                            .px_2()
-                            .py_1()
-                            .rounded(theme::radius_md())
-                            .bg(colors.bg)
-                            .flex()
-                            .items_center()
-                            .gap_1()
-                            .text_xs()
-                            .text_color(colors.text)
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.show_toc = !this.show_toc;
-                                cx.notify();
-                            }))
-                            .child(icon(ICON_BOOK, 13.0, colors.text))
-                            .child(self.strings.toc_label),
-                    )
-                    .child(
-                        div()
-                            .id("prev-ch-btn")
-                            .cursor_pointer()
-                            .p_1p5()
-                            .rounded(theme::radius_md())
-                            .bg(colors.bg)
-                            .on_click(cx.listener(|this, _, _, cx| this.prev_chapter(cx)))
-                            .child(icon(ICON_ARROW_LEFT, 14.0, colors.text)),
-                    )
+                    .child(hud_pill_btn(
+                        "toc-toggle-btn",
+                        self.strings.toc_label,
+                        Some(ICON_BOOK),
+                        cx.listener(|this, _, _, cx| {
+                            this.show_toc = !this.show_toc;
+                            cx.notify();
+                        }),
+                    ))
+                    .child(hud_icon_btn(
+                        "prev-ch-btn",
+                        ICON_ARROW_LEFT,
+                        cx.listener(|this, _, _, cx| this.prev_chapter(cx)),
+                    ))
                     .child(div().text_xs().text_color(colors.muted).child(ch_counter))
-                    .child(
-                        div()
-                            .id("next-ch-btn")
-                            .cursor_pointer()
-                            .p_1p5()
-                            .rounded(theme::radius_md())
-                            .bg(colors.bg)
-                            .on_click(cx.listener(|this, _, _, cx| this.next_chapter(cx)))
-                            .child(icon(ICON_ARROW_RIGHT, 14.0, colors.text)),
-                    )
-                    .child(
-                        div()
-                            .id("font-dec-btn")
-                            .cursor_pointer()
-                            .p_1p5()
-                            .rounded(theme::radius_md())
-                            .bg(colors.bg)
-                            .on_click(cx.listener(|this, _, _, cx| this.zoom_out(cx)))
-                            .child(icon(ICON_MINUS, 13.0, colors.text)),
-                    )
-                    .child(
-                        div()
-                            .id("font-inc-btn")
-                            .cursor_pointer()
-                            .p_1p5()
-                            .rounded(theme::radius_md())
-                            .bg(colors.bg)
-                            .on_click(cx.listener(|this, _, _, cx| this.zoom_in(cx)))
-                            .child(icon(ICON_PLUS, 13.0, colors.text)),
-                    )
-                    .child(
-                        div()
-                            .id("reader-theme-btn")
-                            .cursor_pointer()
-                            .px_2()
-                            .py_1()
-                            .rounded(theme::radius_md())
-                            .bg(colors.bg)
-                            .text_xs()
-                            .font_weight(FontWeight::BOLD)
-                            .text_color(colors.text)
-                            .on_click(cx.listener(|this, _, _, cx| this.cycle_theme(cx)))
-                            .child(theme_label),
-                    ),
+                    .child(hud_icon_btn(
+                        "next-ch-btn",
+                        ICON_ARROW_RIGHT,
+                        cx.listener(|this, _, _, cx| this.next_chapter(cx)),
+                    ))
+                    .child(hud_icon_btn(
+                        "font-dec-btn",
+                        ICON_MINUS,
+                        cx.listener(|this, _, _, cx| this.zoom_out(cx)),
+                    ))
+                    .child(hud_icon_btn(
+                        "font-inc-btn",
+                        ICON_PLUS,
+                        cx.listener(|this, _, _, cx| this.zoom_in(cx)),
+                    ))
+                    .child(hud_pill_btn(
+                        "reader-theme-btn",
+                        theme_label,
+                        None,
+                        cx.listener(|this, _, _, cx| this.cycle_theme(cx)),
+                    )),
             );
 
         let toc_drawer = if self.show_toc {

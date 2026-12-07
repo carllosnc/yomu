@@ -37,7 +37,7 @@ try {
     Write-Host "[4/5] Checking file size limit (max $MaxLines lines per .rs file)..." -ForegroundColor Cyan
     $oversized = @()
     Get-ChildItem -Path (Join-Path $rootDir "crates") -Recurse -Filter "*.rs" | ForEach-Object {
-        $lineCount = (Get-Content $_.FullName | Measure-Object -Line).Lines
+        $lineCount = [System.IO.File]::ReadAllLines($_.FullName).Length
         if ($lineCount -gt $MaxLines) {
             $oversized += "$($_.FullName) ($lineCount lines)"
         }
