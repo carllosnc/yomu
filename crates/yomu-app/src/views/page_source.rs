@@ -2,7 +2,7 @@
 
 use std::path::Path;
 use std::sync::Arc;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use gpui::{IntoElement, ParentElement, RenderImage, Styled, div};
 use image::{Frame, RgbaImage};
@@ -14,6 +14,61 @@ use yomu_core::{
 use yomu_shared::{ReadingPosition, ReadingProgress};
 
 use crate::theme;
+
+pub(super) const ANIM_TICK_MS: u64 = 16;
+const ZOOM_ANIM_DURATION: Duration = Duration::from_millis(140);
+const SLIDE_ANIM_DURATION: Duration = Duration::from_millis(160);
+
+pub(super) fn ease_out_cubic(t: f32) -> f32 {
+    let clamped = t.clamp(0.0, 1.0);
+    1.0 - (1.0 - clamped).powi(3)
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct ZoomAnim {
+    from: f32,
+    to: f32,
+    started_at: Instant,
+}
+
+impl ZoomAnim {
+    pub(super) fn new(from: f32, to: f32) -> Self {
+        Self {
+            from,
+            to,
+            started_at: Instant::now(),
+        }
+    }
+
+    pub(super) fn value_at(&self, now: Instant) -> (f32, bool) {
+        let elapsed = now.saturating_duration_since(self.started_at);
+        let t = (elapsed.as_secs_f32() / ZOOM_ANIM_DURATION.as_secs_f32()).clamp(0.0, 1.0);
+        let eased = ease_out_cubic(t);
+        (self.from + (self.to - self.from) * eased, t >= 1.0)
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct SlideAnim {
+    direction: f32,
+    started_at: Instant,
+}
+
+impl SlideAnim {
+    pub(super) fn new(direction: f32) -> Self {
+        Self {
+            direction,
+            started_at: Instant::now(),
+        }
+    }
+
+    pub(super) fn offset_at(&self, now: Instant) -> (f32, bool) {
+        let elapsed = now.saturating_duration_since(self.started_at);
+        let t = (elapsed.as_secs_f32() / SLIDE_ANIM_DURATION.as_secs_f32()).clamp(0.0, 1.0);
+        let eased = ease_out_cubic(t);
+        (self.direction * 36.0 * (1.0 - eased), t >= 1.0)
+    }
+}
 
 pub(super) fn zoom_label(zoom: ZoomMode) -> String {
     match zoom {
@@ -133,5 +188,33 @@ impl PageSource {
             px_bytes.swap(0, 2);
         }
         Some(Arc::new(RenderImage::new(smallvec![Frame::new(rgba)])))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn zoom_and_slide_animations_ease_to_target() {
+        let t0 = Instant::now();
+        let zoom = ZoomAnim {
+            from: 1.0,
+            to: 1.5,
+            started_at: t0,
+        };
+        let (v0, done0) = zoom.value_at(t0);
+        assert!((v0 - 1.0).abs() < 1e-4 && !done0);
+        let (v1, done1) = zoom.value_at(t0 + ZOOM_ANIM_DURATION);
+        assert!((v1 - 1.5).abs() < 1e-4 && done1);
+
+        let slide = SlideAnim {
+            direction: 1.0,
+            started_at: t0,
+        };
+        let (s0, sdone0) = slide.offset_at(t0);
+        assert!((s0 - 36.0).abs() < 1e-3 && !sdone0);
+        let (s1, sdone1) = slide.offset_at(t0 + SLIDE_ANIM_DURATION);
+        assert!(s1.abs() < 1e-4 && sdone1);
     }
 }
