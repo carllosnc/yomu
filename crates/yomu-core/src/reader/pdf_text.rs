@@ -8,7 +8,7 @@ use hayro::hayro_interpret::{
     InterpreterCache, InterpreterSettings, SoftMask, interpret_page,
 };
 use hayro::hayro_syntax::page::Page;
-use hayro::kurbo::{BezPath, Rect, Shape};
+use hayro::kurbo::{BezPath, Point, Rect, Shape};
 
 use crate::error::Result;
 
@@ -76,20 +76,27 @@ impl PdfTextPage {
     pub fn selected_string(&self, indices: &[usize]) -> String {
         let mut out = String::new();
         let mut prev: Option<&PdfGlyphBox> = None;
+        let mut line_h: f32 = 0.0;
         for &idx in indices {
             let Some(g) = self.glyphs.get(idx) else {
                 continue;
             };
             if let Some(p) = prev {
-                let line_jump = (g.y - p.y).abs() > p.height.max(0.01) * 0.7;
+                line_h = line_h.max(p.height).max(g.height).max(0.01);
+                let p_cy = p.y + p.height * 0.5;
+                let g_cy = g.y + g.height * 0.5;
+                let line_jump = (g_cy - p_cy).abs() > line_h * 0.75 || g.x + g.width * 0.5 < p.x;
                 if line_jump {
                     out.push('\n');
+                    line_h = g.height;
                 } else {
                     let gap = g.x - (p.x + p.width);
-                    if gap > p.height.max(0.006) * 0.25 {
+                    if gap > line_h * 0.40 {
                         out.push(' ');
                     }
                 }
+            } else {
+                line_h = g.height;
             }
             out.push_str(&g.text);
             prev = Some(g);
@@ -154,24 +161,33 @@ impl<'a> Device<'a> for TextCollector {
                 continue;
             }
             let t = props.transform * glyph.transform();
-            let rect = match &**glyph {
+            let (rect, adv) = match &**glyph {
                 Glyph::Outline(o) => {
                     let bbox = o.outline().bounding_box();
-                    if bbox.width() <= 0.0 || bbox.height() <= 0.0 {
+                    let rect = if bbox.width() <= 0.0 || bbox.height() <= 0.0 {
                         Rect::new(0.0, -700.0, 500.0, 100.0)
                     } else {
                         bbox
-                    }
+                    };
+                    (rect, o.advance_width())
                 }
                 Glyph::Type3(g) => {
-                    let adv = f64::from(g.advance_width().unwrap_or(500.0));
-                    Rect::new(0.0, -700.0, adv, 100.0)
+                    let adv = g.advance_width().unwrap_or(500.0);
+                    (Rect::new(0.0, -700.0, f64::from(adv), 100.0), Some(adv))
                 }
             };
             let mapped = t.transform_rect_bbox(rect);
+            let adv_w = adv
+                .map(|a| {
+                    let p0 = t * Point::ZERO;
+                    let p1 = t * Point::new(f64::from(a), 0.0);
+                    (p1.x - p0.x).abs() / self.page_w
+                })
+                .unwrap_or(0.0);
             let x = (mapped.x0 / self.page_w).clamp(0.0, 1.0) as f32;
             let y = (mapped.y0 / self.page_h).clamp(0.0, 1.0) as f32;
-            let w = ((mapped.x1 - mapped.x0).abs() / self.page_w).clamp(0.002, 1.0) as f32;
+            let ink_w = (mapped.x1 - mapped.x0).abs() / self.page_w;
+            let w = ink_w.max(adv_w).clamp(0.002, 1.0) as f32;
             let h = ((mapped.y1 - mapped.y0).abs() / self.page_h).clamp(0.005, 1.0) as f32;
 
             self.glyphs.push(PdfGlyphBox {
@@ -240,6 +256,145 @@ mod tests {
         let indices = page.select_range((0.09, 0.11), (0.17, 0.21));
         assert_eq!(indices, vec![0, 1, 2, 3, 4]);
         assert_eq!(page.selected_string(&indices), "Hi !\nOK");
+    }
+
+    #[test]
+    fn selected_string_does_not_split_narrow_or_ascender_glyphs() {
+        // Reproduce "co bri r,\nta n to" where 'i'/'l'/'t' have narrow ink boxes
+        // and ascenders shift ink-top y relative to 'o'/'a'.
+        let glyphs = vec![
+            // "cobrir," on baseline y=0.12
+            PdfGlyphBox {
+                text: "c".into(),
+                x: 0.100,
+                y: 0.108,
+                width: 0.010,
+                height: 0.012,
+            },
+            PdfGlyphBox {
+                text: "o".into(),
+                x: 0.112,
+                y: 0.108,
+                width: 0.010,
+                height: 0.012,
+            },
+            PdfGlyphBox {
+                text: "b".into(),
+                x: 0.124,
+                y: 0.100,
+                width: 0.010,
+                height: 0.020,
+            },
+            PdfGlyphBox {
+                text: "r".into(),
+                x: 0.136,
+                y: 0.108,
+                width: 0.007,
+                height: 0.012,
+            },
+            PdfGlyphBox {
+                text: "i".into(),
+                x: 0.145,
+                y: 0.100,
+                width: 0.003,
+                height: 0.020,
+            },
+            PdfGlyphBox {
+                text: "r".into(),
+                x: 0.155,
+                y: 0.108,
+                width: 0.007,
+                height: 0.012,
+            },
+            PdfGlyphBox {
+                text: ",".into(),
+                x: 0.164,
+                y: 0.116,
+                width: 0.004,
+                height: 0.008,
+            },
+            // "tanto melhor" on baseline y=0.16
+            PdfGlyphBox {
+                text: "t".into(),
+                x: 0.100,
+                y: 0.142,
+                width: 0.006,
+                height: 0.018,
+            },
+            PdfGlyphBox {
+                text: "a".into(),
+                x: 0.111,
+                y: 0.148,
+                width: 0.010,
+                height: 0.012,
+            },
+            PdfGlyphBox {
+                text: "n".into(),
+                x: 0.123,
+                y: 0.148,
+                width: 0.010,
+                height: 0.012,
+            },
+            PdfGlyphBox {
+                text: "t".into(),
+                x: 0.135,
+                y: 0.142,
+                width: 0.006,
+                height: 0.018,
+            },
+            PdfGlyphBox {
+                text: "o".into(),
+                x: 0.146,
+                y: 0.148,
+                width: 0.010,
+                height: 0.012,
+            },
+            PdfGlyphBox {
+                text: "m".into(),
+                x: 0.168,
+                y: 0.148,
+                width: 0.015,
+                height: 0.012,
+            },
+            PdfGlyphBox {
+                text: "e".into(),
+                x: 0.185,
+                y: 0.148,
+                width: 0.010,
+                height: 0.012,
+            },
+            PdfGlyphBox {
+                text: "l".into(),
+                x: 0.197,
+                y: 0.140,
+                width: 0.003,
+                height: 0.020,
+            },
+            PdfGlyphBox {
+                text: "h".into(),
+                x: 0.207,
+                y: 0.140,
+                width: 0.010,
+                height: 0.020,
+            },
+            PdfGlyphBox {
+                text: "o".into(),
+                x: 0.219,
+                y: 0.148,
+                width: 0.010,
+                height: 0.012,
+            },
+            PdfGlyphBox {
+                text: "r".into(),
+                x: 0.231,
+                y: 0.148,
+                width: 0.007,
+                height: 0.012,
+            },
+        ];
+        let page = PdfTextPage { glyphs };
+        let all: Vec<usize> = (0..page.glyphs.len()).collect();
+        assert_eq!(page.selected_string(&all), "cobrir,\ntanto melhor");
     }
 
     #[test]
