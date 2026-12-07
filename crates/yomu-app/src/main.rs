@@ -4,6 +4,8 @@ mod actions;
 mod assets;
 #[allow(dead_code)]
 mod components;
+#[allow(dead_code)]
+mod cover_cache;
 mod keybindings;
 mod logging;
 mod theme;

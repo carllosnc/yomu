@@ -4,6 +4,7 @@
 
 use gpui::{Hsla, Pixels, px, rgb, rgba};
 use yomu_core::ThemeMode;
+use yomu_shared::ReaderTheme;
 
 pub const ACCENT_HEX: u32 = 0x2fe50b;
 pub const BG_OLED_BLACK_HEX: u32 = 0x000000;
@@ -96,4 +97,43 @@ pub fn radius_md() -> Pixels {
 
 pub fn radius_lg() -> Pixels {
     px(12.0)
+}
+
+/// Resolved colors for book text reading themes.
+#[derive(Debug, Clone, Copy)]
+pub struct ReaderColors {
+    pub bg: Hsla,
+    pub surface: Hsla,
+    pub text: Hsla,
+    pub muted: Hsla,
+    pub quote_border: Hsla,
+}
+
+impl ReaderColors {
+    /// Returns colors for the given [`ReaderTheme`].
+    pub fn for_theme(theme: ReaderTheme) -> Self {
+        match theme {
+            ReaderTheme::Dark => Self {
+                bg: rgb(0x111113).into(),
+                surface: rgb(0x1c1c20).into(),
+                text: rgb(0xe4e4e7).into(),
+                muted: rgb(0xa1a1aa).into(),
+                quote_border: rgb(0x3f3f46).into(),
+            },
+            ReaderTheme::Light => Self {
+                bg: rgb(0xfafaf9).into(),
+                surface: rgb(0xf0f0ee).into(),
+                text: rgb(0x18181b).into(),
+                muted: rgb(0x71717a).into(),
+                quote_border: rgb(0xd4d4d8).into(),
+            },
+            ReaderTheme::Sepia => Self {
+                bg: rgb(0xf4ecd8).into(),
+                surface: rgb(0xebe0c6).into(),
+                text: rgb(0x3b2f1e).into(),
+                muted: rgb(0x7c6a51).into(),
+                quote_border: rgb(0xc4b191).into(),
+            },
+        }
+    }
 }
