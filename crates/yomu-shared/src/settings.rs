@@ -3,10 +3,23 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 use tracing::{debug, warn};
-use yomu_core::{Language, Result, YomuError};
+use yomu_core::{Language, PageLayout, ReadingDirection, Result, YomuError};
 
 const APP_DIR_NAME: &str = "yomu";
 const SETTINGS_FILE_NAME: &str = "settings.toml";
+
+/// Color theme for text book reading mode.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ReaderTheme {
+    /// Dark background with light text (default).
+    #[default]
+    Dark,
+    /// Light paper-white background.
+    Light,
+    /// Warm sepia background.
+    Sepia,
+}
 
 /// Persistent user preferences stored as TOML.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -24,6 +37,18 @@ pub struct AppSettings {
     pub window_width: f32,
     /// Saved window height in logical pixels.
     pub window_height: f32,
+    /// Configured OS library root directories.
+    pub library_roots: Vec<PathBuf>,
+    /// Default reading direction for comics/manga.
+    pub default_reading_direction: ReadingDirection,
+    /// Default page layout for comics/manga.
+    pub default_page_layout: PageLayout,
+    /// Font size in logical pixels for book reading.
+    pub reader_font_size: f32,
+    /// Line height multiplier for book reading.
+    pub reader_line_height: f32,
+    /// Color theme for book reading.
+    pub reader_theme: ReaderTheme,
 }
 
 impl Default for AppSettings {
@@ -35,6 +60,12 @@ impl Default for AppSettings {
             window_y: None,
             window_width: 960.0,
             window_height: 640.0,
+            library_roots: Vec::new(),
+            default_reading_direction: ReadingDirection::Ltr,
+            default_page_layout: PageLayout::SinglePage,
+            reader_font_size: 17.0,
+            reader_line_height: 1.65,
+            reader_theme: ReaderTheme::Dark,
         }
     }
 }
@@ -144,6 +175,12 @@ mod tests {
             window_y: Some(80.0),
             window_width: 1280.0,
             window_height: 720.0,
+            library_roots: vec![PathBuf::from("D:/Books")],
+            default_reading_direction: ReadingDirection::Rtl,
+            default_page_layout: PageLayout::DoublePage,
+            reader_font_size: 20.0,
+            reader_line_height: 1.8,
+            reader_theme: ReaderTheme::Sepia,
         };
 
         store.save(&custom).expect("save should succeed");
