@@ -4,9 +4,11 @@ use serde::{Deserialize, Serialize};
 
 mod epub_parse;
 pub mod image_archive;
+pub mod pdf;
 pub mod text_book;
 
 pub use image_archive::ImageArchiveReader;
+pub use pdf::{PdfReader, RenderedPage};
 pub use text_book::{BookMetadata, Chapter, TextBlock, TextBookReader, TocEntry};
 
 /// Reading direction for page-based media.
