@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use gpui::{
     Bounds, Context, InteractiveElement, IntoElement, MouseButton, ParentElement, Pixels, Point,
-    SharedString, Styled, canvas, div, relative, rgba,
+    SharedString, Styled, canvas, div, px, relative, rgba,
 };
 use yomu_core::PdfTextPage;
 
@@ -128,17 +128,17 @@ impl PdfSelectionState {
             (&self.selected, self.text_cache.get(&page))
             && *sel_page == page
         {
-            indices
-                .iter()
-                .filter_map(|&idx| text_page.glyphs.get(idx))
-                .map(|g| {
+            merge_selection_rects(text_page, indices)
+                .into_iter()
+                .map(|r| {
                     div()
                         .absolute()
-                        .left(relative(g.x))
-                        .top(relative(g.y))
-                        .w(relative(g.width))
-                        .h(relative(g.height))
-                        .bg(rgba(0x3b82f655))
+                        .left(relative(r.x0))
+                        .top(relative(r.y0))
+                        .w(relative(r.x1 - r.x0))
+                        .h(relative(r.y1 - r.y0))
+                        .rounded(px(2.0))
+                        .bg(rgba(0x3b82f648))
                         .into_any_element()
                 })
                 .collect()
@@ -172,5 +172,94 @@ impl PdfSelectionState {
             .child(bounds_tracker)
             .children(highlights)
             .into_any_element()
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct HighlightRect {
+    x0: f32,
+    y0: f32,
+    x1: f32,
+    y1: f32,
+}
+
+fn merge_selection_rects(text_page: &PdfTextPage, indices: &[usize]) -> Vec<HighlightRect> {
+    let mut rects: Vec<HighlightRect> = Vec::new();
+    for &idx in indices {
+        let Some(g) = text_page.glyphs.get(idx) else {
+            continue;
+        };
+        if g.width <= 0.0 || g.height <= 0.0 {
+            continue;
+        }
+        let gx0 = g.x;
+        let gx1 = g.x + g.width;
+        let gy0 = g.y;
+        let gy1 = g.y + g.height;
+        let g_mid_y = (gy0 + gy1) * 0.5;
+
+        if let Some(last) = rects.last_mut() {
+            let l_h = (last.y1 - last.y0).max(g.height);
+            let l_mid_y = (last.y0 + last.y1) * 0.5;
+            let same_line = (g_mid_y - l_mid_y).abs() <= l_h * 0.65;
+            let close_x = gx0 >= last.x0 - l_h * 0.5 && gx0 <= last.x1 + l_h * 3.0;
+            if same_line && close_x {
+                last.x0 = last.x0.min(gx0);
+                last.x1 = last.x1.max(gx1);
+                last.y0 = last.y0.min(gy0);
+                last.y1 = last.y1.max(gy1);
+                continue;
+            }
+        }
+        rects.push(HighlightRect {
+            x0: gx0,
+            y0: gy0,
+            x1: gx1,
+            y1: gy1,
+        });
+    }
+
+    for r in &mut rects {
+        let pad_y = (r.y1 - r.y0) * 0.08;
+        r.y0 = (r.y0 - pad_y).max(0.0);
+        r.y1 = (r.y1 + pad_y).min(1.0);
+    }
+    rects
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use yomu_core::PdfGlyphBox;
+
+    fn glyph(text: &str, x: f32, y: f32, w: f32, h: f32) -> PdfGlyphBox {
+        PdfGlyphBox {
+            text: text.to_string(),
+            x,
+            y,
+            width: w,
+            height: h,
+        }
+    }
+
+    #[test]
+    fn merges_same_line_glyphs_into_uniform_bands() {
+        let page = PdfTextPage {
+            glyphs: vec![
+                glyph("H", 0.10, 0.20, 0.02, 0.020),
+                glyph("i", 0.12, 0.205, 0.01, 0.015),
+                // word space
+                glyph("y", 0.15, 0.204, 0.015, 0.018),
+                // second line
+                glyph("O", 0.10, 0.25, 0.02, 0.020),
+                glyph("k", 0.12, 0.25, 0.015, 0.020),
+            ],
+        };
+        let merged = merge_selection_rects(&page, &[0, 1, 2, 3, 4]);
+        assert_eq!(merged.len(), 2);
+        assert!((merged[0].x0 - 0.10).abs() < 1e-5);
+        assert!((merged[0].x1 - 0.165).abs() < 1e-5);
+        assert!((merged[1].x0 - 0.10).abs() < 1e-5);
+        assert!((merged[1].x1 - 0.135).abs() < 1e-5);
     }
 }
