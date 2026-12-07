@@ -6,6 +6,7 @@ use std::sync::Arc;
 
 use hayro::hayro_interpret::InterpreterSettings;
 use hayro::hayro_syntax::Pdf;
+use hayro::vello_cpu::color::palette::css::WHITE;
 use hayro::{PixmapSettings, RenderCache, RenderSettings, render};
 
 use crate::error::{Result, YomuError};
@@ -56,7 +57,7 @@ impl PdfReader {
         let pixmap_settings = PixmapSettings {
             x_scale: scale,
             y_scale: scale,
-            ..Default::default()
+            bg_color: WHITE,
         };
         let pixmap = render(
             page,
@@ -129,6 +130,7 @@ mod tests {
         assert!(page.width >= 100);
         assert!(page.height >= 150);
         assert_eq!(page.rgba.len(), (page.width * page.height * 4) as usize);
+        assert_eq!(&page.rgba[0..4], &[255, 255, 255, 255]);
 
         let cover = reader.cover_rgba().expect("cover").expect("has cover");
         assert_eq!(cover.width, page.width);
