@@ -13,6 +13,9 @@ use crate::natural_sort::natural_cmp;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ImageSourceKind {
     Cbz,
+    Cbr,
+    Cb7,
+    Cbt,
     Folder,
 }
 
@@ -48,22 +51,25 @@ impl ImageArchiveReader {
             });
         }
 
-        let file = fs::File::open(path)?;
-        let archive = ZipArchive::new(file).map_err(|e| YomuError::Archive(e.to_string()))?;
-        let mut pages = Vec::new();
-        for i in 0..archive.len() {
-            let name = archive
-                .name_for_index(i)
-                .ok_or_else(|| YomuError::Archive(format!("missing archive entry {i}")))?;
-            if is_valid_archive_image(name) {
-                pages.push(name.to_string());
-            }
-        }
+        let kind = match MediaFormat::from_path(path) {
+            Some(MediaFormat::Cbr) => ImageSourceKind::Cbr,
+            Some(MediaFormat::Cb7) => ImageSourceKind::Cb7,
+            Some(MediaFormat::Cbt) => ImageSourceKind::Cbt,
+            _ => ImageSourceKind::Cbz,
+        };
+
+        let mut pages = match kind {
+            ImageSourceKind::Cbz => list_cbz_pages(path)?,
+            ImageSourceKind::Cbr => list_cbr_pages(path)?,
+            ImageSourceKind::Cb7 => list_cb7_pages(path)?,
+            ImageSourceKind::Cbt => list_cbt_pages(path)?,
+            ImageSourceKind::Folder => Vec::new(),
+        };
         pages.sort_by(|a, b| natural_cmp(a, b));
 
         Ok(Self {
             path: path.to_path_buf(),
-            kind: ImageSourceKind::Cbz,
+            kind,
             pages,
         })
     }
@@ -89,17 +95,10 @@ impl ImageArchiveReader {
 
         match self.kind {
             ImageSourceKind::Folder => Ok(fs::read(self.path.join(name))?),
-            ImageSourceKind::Cbz => {
-                let file = fs::File::open(&self.path)?;
-                let mut archive =
-                    ZipArchive::new(file).map_err(|e| YomuError::Archive(e.to_string()))?;
-                let mut entry = archive
-                    .by_name(name)
-                    .map_err(|e| YomuError::Archive(e.to_string()))?;
-                let mut buf = Vec::with_capacity(entry.size() as usize);
-                entry.read_to_end(&mut buf)?;
-                Ok(buf)
-            }
+            ImageSourceKind::Cbz => read_cbz_page(&self.path, name),
+            ImageSourceKind::Cbr => read_cbr_page(&self.path, name),
+            ImageSourceKind::Cb7 => read_cb7_page(&self.path, name),
+            ImageSourceKind::Cbt => read_cbt_page(&self.path, name),
         }
     }
 
@@ -110,6 +109,146 @@ impl ImageArchiveReader {
         }
         self.page_bytes(0).map(Some)
     }
+}
+
+fn list_cbz_pages(path: &Path) -> Result<Vec<String>> {
+    let file = fs::File::open(path)?;
+    let archive = ZipArchive::new(file).map_err(|e| YomuError::Archive(e.to_string()))?;
+    let mut pages = Vec::new();
+    for i in 0..archive.len() {
+        let name = archive
+            .name_for_index(i)
+            .ok_or_else(|| YomuError::Archive(format!("missing archive entry {i}")))?;
+        if is_valid_archive_image(name) {
+            pages.push(name.to_string());
+        }
+    }
+    Ok(pages)
+}
+
+fn read_cbz_page(path: &Path, name: &str) -> Result<Vec<u8>> {
+    let file = fs::File::open(path)?;
+    let mut archive = ZipArchive::new(file).map_err(|e| YomuError::Archive(e.to_string()))?;
+    let mut entry = archive
+        .by_name(name)
+        .map_err(|e| YomuError::Archive(e.to_string()))?;
+    let mut buf = Vec::with_capacity(entry.size() as usize);
+    entry.read_to_end(&mut buf)?;
+    Ok(buf)
+}
+
+fn list_cbr_pages(path: &Path) -> Result<Vec<String>> {
+    let mut archive = unrar::Archive::new(path)
+        .open_for_listing()
+        .map_err(|e| YomuError::Archive(e.to_string()))?;
+    let mut pages = Vec::new();
+    while let Some(header) = archive
+        .read_header()
+        .map_err(|e| YomuError::Archive(e.to_string()))?
+    {
+        if header.entry().is_file() {
+            let name = header.entry().filename.to_string_lossy().into_owned();
+            if is_valid_archive_image(&name) {
+                pages.push(name);
+            }
+        }
+        archive = header
+            .skip()
+            .map_err(|e| YomuError::Archive(e.to_string()))?;
+    }
+    Ok(pages)
+}
+
+fn read_cbr_page(path: &Path, target: &str) -> Result<Vec<u8>> {
+    let mut archive = unrar::Archive::new(path)
+        .open_for_processing()
+        .map_err(|e| YomuError::Archive(e.to_string()))?;
+    while let Some(header) = archive
+        .read_header()
+        .map_err(|e| YomuError::Archive(e.to_string()))?
+    {
+        let name = header.entry().filename.to_string_lossy().into_owned();
+        if header.entry().is_file() && name == target {
+            let (data, _) = header
+                .read()
+                .map_err(|e| YomuError::Archive(e.to_string()))?;
+            return Ok(data);
+        }
+        archive = header
+            .skip()
+            .map_err(|e| YomuError::Archive(e.to_string()))?;
+    }
+    Err(YomuError::Archive(format!(
+        "entry not found in CBR: {target}"
+    )))
+}
+
+fn list_cb7_pages(path: &Path) -> Result<Vec<String>> {
+    let mut reader = sevenz_rust::SevenZReader::open(path, sevenz_rust::Password::empty())
+        .map_err(|e| YomuError::Archive(e.to_string()))?;
+    let mut pages = Vec::new();
+    reader
+        .for_each_entries(|entry, _| {
+            if !entry.is_directory() && is_valid_archive_image(&entry.name) {
+                pages.push(entry.name.clone());
+            }
+            Ok(true)
+        })
+        .map_err(|e| YomuError::Archive(e.to_string()))?;
+    Ok(pages)
+}
+
+fn read_cb7_page(path: &Path, target: &str) -> Result<Vec<u8>> {
+    let mut reader = sevenz_rust::SevenZReader::open(path, sevenz_rust::Password::empty())
+        .map_err(|e| YomuError::Archive(e.to_string()))?;
+    let mut result: Option<Vec<u8>> = None;
+    reader
+        .for_each_entries(|entry, r| {
+            if !entry.is_directory() && entry.name == target {
+                let mut buf = Vec::with_capacity(entry.size as usize);
+                r.read_to_end(&mut buf)?;
+                result = Some(buf);
+                return Ok(false);
+            }
+            Ok(true)
+        })
+        .map_err(|e| YomuError::Archive(e.to_string()))?;
+    result.ok_or_else(|| YomuError::Archive(format!("entry not found in CB7: {target}")))
+}
+
+fn list_cbt_pages(path: &Path) -> Result<Vec<String>> {
+    let file = fs::File::open(path)?;
+    let mut archive = tar::Archive::new(file);
+    let mut pages = Vec::new();
+    for entry in archive.entries()? {
+        let entry = entry?;
+        if entry.header().entry_type().is_file() {
+            let name = entry.path()?.to_string_lossy().into_owned();
+            if is_valid_archive_image(&name) {
+                pages.push(name);
+            }
+        }
+    }
+    Ok(pages)
+}
+
+fn read_cbt_page(path: &Path, target: &str) -> Result<Vec<u8>> {
+    let file = fs::File::open(path)?;
+    let mut archive = tar::Archive::new(file);
+    for entry in archive.entries()? {
+        let mut entry = entry?;
+        if entry.header().entry_type().is_file() {
+            let name = entry.path()?.to_string_lossy().into_owned();
+            if name == target {
+                let mut buf = Vec::new();
+                entry.read_to_end(&mut buf)?;
+                return Ok(buf);
+            }
+        }
+    }
+    Err(YomuError::Archive(format!(
+        "entry not found in CBT: {target}"
+    )))
 }
 
 fn is_valid_archive_image(name: &str) -> bool {
@@ -189,5 +328,54 @@ mod tests {
 
         let res = ImageArchiveReader::open(&cbz);
         assert!(res.is_err());
+    }
+
+    #[test]
+    fn opens_cbt_tar_archive_and_reads_pages() {
+        let dir = TempDir::new().expect("tempdir");
+        let cbt = dir.path().join("comic.cbt");
+        {
+            let file = fs::File::create(&cbt).expect("create cbt");
+            let mut builder = tar::Builder::new(file);
+            for (name, data) in [("2.png", b"p2".as_slice()), ("1.jpg", b"p1".as_slice())] {
+                let mut header = tar::Header::new_gnu();
+                header.set_size(data.len() as u64);
+                header.set_mode(0o644);
+                header.set_cksum();
+                builder
+                    .append_data(&mut header, name, data)
+                    .expect("append");
+            }
+            builder.finish().expect("finish");
+        }
+
+        let reader = ImageArchiveReader::open(&cbt).expect("open cbt");
+        assert_eq!(reader.page_names(), &["1.jpg", "2.png"]);
+        assert_eq!(reader.page_bytes(0).expect("p0"), b"p1");
+        assert_eq!(reader.page_bytes(1).expect("p1"), b"p2");
+    }
+
+    #[test]
+    fn opens_cb7_archive_and_reads_pages() {
+        let dir = TempDir::new().expect("tempdir");
+        let src = dir.path().join("src");
+        fs::create_dir_all(&src).expect("mkdir");
+        fs::write(src.join("02.png"), b"p2").expect("w2");
+        fs::write(src.join("01.jpg"), b"p1").expect("w1");
+        let cb7 = dir.path().join("manga.cb7");
+        sevenz_rust::compress_to_path(&src, &cb7).expect("compress 7z");
+
+        let reader = ImageArchiveReader::open(&cb7).expect("open cb7");
+        assert_eq!(reader.page_names(), &["01.jpg", "02.png"]);
+        assert_eq!(reader.page_bytes(0).expect("p0"), b"p1");
+        assert_eq!(reader.page_bytes(1).expect("p1"), b"p2");
+    }
+
+    #[test]
+    fn corrupted_cbr_returns_error_without_panic() {
+        let dir = TempDir::new().expect("tempdir");
+        let cbr = dir.path().join("broken.cbr");
+        fs::write(&cbr, b"not a rar archive").expect("write");
+        assert!(ImageArchiveReader::open(&cbr).is_err());
     }
 }
