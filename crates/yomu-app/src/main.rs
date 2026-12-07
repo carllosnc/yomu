@@ -9,6 +9,8 @@ mod cover_cache;
 mod keybindings;
 mod logging;
 mod theme;
+#[allow(dead_code)]
+mod views;
 
 use std::time::Duration;
 

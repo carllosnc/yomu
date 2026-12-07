@@ -2,6 +2,8 @@
 
 #![allow(unused_imports)]
 
+pub mod book_card;
 pub mod button;
 
+pub use book_card::book_card;
 pub use button::{ButtonVariant, action_button};
