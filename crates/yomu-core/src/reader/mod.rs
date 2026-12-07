@@ -1,0 +1,50 @@
+//! Reader engines and shared reading preferences for Yomu.
+
+use serde::{Deserialize, Serialize};
+
+pub mod image_archive;
+
+pub use image_archive::ImageArchiveReader;
+
+/// Reading direction for page-based media.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ReadingDirection {
+    /// Left-to-right (western comics).
+    #[default]
+    Ltr,
+    /// Right-to-left (manga).
+    Rtl,
+    /// Top-to-bottom continuous vertical (webtoon).
+    Vertical,
+}
+
+/// Page layout mode for image-based readers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PageLayout {
+    /// Display a single page at a time.
+    #[default]
+    SinglePage,
+    /// Display two pages side-by-side.
+    DoublePage,
+    /// Continuous vertical scrolling list.
+    ContinuousScroll,
+}
+
+/// Zoom/fit strategy for image-based readers.
+#[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ZoomMode {
+    /// Fit page width to viewport width.
+    FitWidth,
+    /// Fit page height to viewport height.
+    FitHeight,
+    /// Fit entire page inside viewport.
+    #[default]
+    FitPage,
+    /// Render at original pixel dimensions (1:1).
+    Original,
+    /// Custom zoom multiplier (e.g. `1.25`).
+    Custom(f32),
+}
