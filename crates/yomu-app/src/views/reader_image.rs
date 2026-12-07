@@ -3,20 +3,22 @@
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use gpui::{
-    Context, EventEmitter, FontWeight, InteractiveElement, IntoElement, ObjectFit, ParentElement,
-    Render, RenderImage, SharedString, StatefulInteractiveElement, Styled, StyledImage, Window,
-    div, img, px,
+    ClipboardItem, Context, EventEmitter, FontWeight, InteractiveElement, IntoElement, ObjectFit,
+    ParentElement, Render, RenderImage, SharedString, StatefulInteractiveElement, Styled,
+    StyledImage, Window, div, img, px,
 };
 use yomu_core::{LibraryItem, PageLayout, ReadingDirection, ZoomMode};
 use yomu_shared::{ReadingPosition, ReadingProgress, Strings};
 
-use crate::assets::{ICON_ARROW_LEFT, ICON_ARROW_RIGHT, ICON_LAYOUT, ICON_MINUS, ICON_PLUS, icon};
-use crate::components::{hud_icon_btn, hud_pill_btn};
+use crate::assets::{ICON_ARROW_LEFT, ICON_ARROW_RIGHT, ICON_LAYOUT, ICON_MINUS, ICON_PLUS};
+use crate::components::{hud_back_btn, hud_icon_btn, hud_pill_btn};
 use crate::theme;
-use crate::views::page_source::PageSource;
+use crate::views::page_source::{
+    PageSource, build_image_progress, direction_label, layout_label, loading_page_placeholder,
+};
+use crate::views::pdf_overlay::PdfSelectionState;
 
 const MAX_CACHED_PAGES: usize = 9;
 
@@ -45,6 +47,7 @@ pub struct ImageReaderView {
     zoom: ZoomMode,
     pages_cache: HashMap<usize, Arc<RenderImage>>,
     in_flight: HashSet<usize>,
+    pub(super) pdf_selection: PdfSelectionState,
     error: Option<String>,
     strings: Strings,
 }
@@ -90,6 +93,7 @@ impl ImageReaderView {
             zoom: ZoomMode::FitPage,
             pages_cache: HashMap::new(),
             in_flight: HashSet::new(),
+            pdf_selection: PdfSelectionState::default(),
             error: None,
             strings,
         };
@@ -139,6 +143,7 @@ impl ImageReaderView {
         let next = (self.current_page + step).min(self.total_pages - 1);
         if next != self.current_page {
             self.current_page = next;
+            self.pdf_selection.clear();
             self.prefetch_around_current(cx);
             self.emit_progress(cx);
             cx.notify();
@@ -158,6 +163,7 @@ impl ImageReaderView {
         let prev = self.current_page.saturating_sub(step);
         if prev != self.current_page {
             self.current_page = prev;
+            self.pdf_selection.clear();
             self.prefetch_around_current(cx);
             self.emit_progress(cx);
             cx.notify();
@@ -210,6 +216,13 @@ impl ImageReaderView {
         cx.notify();
     }
 
+    /// Copies currently selected PDF text (if any) to the OS clipboard.
+    pub fn copy_selection(&self, cx: &mut Context<Self>) {
+        if let Some(text) = self.pdf_selection.selected_text() {
+            cx.write_to_clipboard(ClipboardItem::new_string(text));
+        }
+    }
+
     fn zoom_scale(&self) -> f32 {
         match self.zoom {
             ZoomMode::Custom(s) => s,
@@ -218,22 +231,14 @@ impl ImageReaderView {
     }
 
     fn emit_progress(&self, cx: &mut Context<Self>) {
-        let now = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map(|d| d.as_secs())
-            .unwrap_or(0);
         cx.emit(ImageProgressEvent {
             key: self.item_key.clone(),
-            progress: ReadingProgress {
-                position: ReadingPosition::Page {
-                    page: self.current_page,
-                },
-                total: self.total_pages,
-                completed: self.total_pages > 0 && self.current_page + 1 >= self.total_pages,
-                last_opened_unix: now,
-                reading_direction: Some(self.direction),
-                page_layout: Some(self.layout),
-            },
+            progress: build_image_progress(
+                self.current_page,
+                self.total_pages,
+                self.direction,
+                self.layout,
+            ),
         });
     }
 
@@ -259,13 +264,25 @@ impl ImageReaderView {
         let executor = cx.background_executor().clone();
         let current = self.current_page;
 
+        let need_text = source.is_pdf() && !self.pdf_selection.has_text(index);
         cx.spawn(async move |this, cx| {
-            let decoded = executor
-                .spawn(async move { source.decode_page(index) })
+            let (decoded, text_page) = executor
+                .spawn(async move {
+                    let img = source.decode_page(index);
+                    let txt = if need_text {
+                        source.extract_text(index)
+                    } else {
+                        None
+                    };
+                    (img, txt)
+                })
                 .await;
 
             let _ = this.update(cx, |view, cx| {
                 view.in_flight.remove(&index);
+                if let Some(txt) = text_page {
+                    view.pdf_selection.insert_text(index, txt);
+                }
                 if let Some(render_img) = decoded {
                     if view.pages_cache.len() >= MAX_CACHED_PAGES
                         && let Some(farthest) = view
@@ -284,45 +301,35 @@ impl ImageReaderView {
         .detach();
     }
 
-    fn render_page_box(&self, index: usize) -> gpui::AnyElement {
-        if let Some(render_img) = self.pages_cache.get(&index) {
+    fn render_page_box(&mut self, index: usize, cx: &mut Context<Self>) -> gpui::AnyElement {
+        if let Some(render_img) = self.pages_cache.get(&index).cloned() {
             let scale = self.zoom_scale();
-            let mut image_el = img(render_img.clone()).object_fit(ObjectFit::Contain);
+            let mut image_el = img(render_img).object_fit(ObjectFit::Contain);
             if let ZoomMode::Custom(_) = self.zoom {
                 image_el = image_el.w(px(800.0 * scale)).h(px(1150.0 * scale));
             } else {
                 image_el = image_el.max_w_full().max_h_full();
             }
-            image_el.into_any_element()
+            if self.source.as_ref().is_some_and(PageSource::is_pdf) {
+                let overlay = self.pdf_selection.render_overlay(index, cx);
+                div()
+                    .relative()
+                    .child(image_el)
+                    .child(overlay)
+                    .into_any_element()
+            } else {
+                image_el.into_any_element()
+            }
         } else {
-            div()
-                .w(px(360.0))
-                .h(px(520.0))
-                .rounded(theme::radius_lg())
-                .bg(theme::surface_low())
-                .flex()
-                .items_center()
-                .justify_center()
-                .text_sm()
-                .text_color(theme::text_muted())
-                .child(format!("Loading page {}...", index + 1))
-                .into_any_element()
+            loading_page_placeholder(index)
         }
     }
 }
 
 impl Render for ImageReaderView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let dir_label = match self.direction {
-            ReadingDirection::Ltr => "LTR",
-            ReadingDirection::Rtl => "RTL",
-            ReadingDirection::Vertical => "VERT",
-        };
-        let layout_label = match self.layout {
-            PageLayout::SinglePage => "1P",
-            PageLayout::DoublePage => "2P",
-            PageLayout::ContinuousScroll => "SCROLL",
-        };
+        let dir_label = direction_label(self.direction);
+        let layout_label = layout_label(self.layout);
         let page_counter = if self.total_pages == 0 {
             "0 / 0".to_string()
         } else {
@@ -344,27 +351,11 @@ impl Render for ImageReaderView {
                     .flex()
                     .items_center()
                     .gap_3()
-                    .child(
-                        div()
-                            .id("reader-back")
-                            .cursor_pointer()
-                            .px_2p5()
-                            .py_1()
-                            .rounded(theme::radius_md())
-                            .bg(theme::surface_med())
-                            .hover(|s| s.bg(theme::surface_high()))
-                            .flex()
-                            .items_center()
-                            .gap_1p5()
-                            .on_click(cx.listener(|_, _, _, cx| cx.emit(ReaderBackEvent)))
-                            .child(icon(ICON_ARROW_LEFT, 14.0, theme::text_primary()))
-                            .child(
-                                div()
-                                    .text_sm()
-                                    .text_color(theme::text_primary())
-                                    .child(self.strings.back_to_library),
-                            ),
-                    )
+                    .child(hud_back_btn(
+                        "reader-back",
+                        self.strings.back_to_library,
+                        cx.listener(|_, _, _, cx| cx.emit(ReaderBackEvent)),
+                    ))
                     .child(
                         div()
                             .text_sm()
@@ -433,7 +424,9 @@ impl Render for ImageReaderView {
         } else if self.layout == PageLayout::ContinuousScroll {
             let start = self.current_page.saturating_sub(1);
             let end = (self.current_page + 3).min(self.total_pages);
-            let pages = (start..end).map(|idx| self.render_page_box(idx));
+            let pages: Vec<_> = (start..end)
+                .map(|idx| self.render_page_box(idx, cx))
+                .collect();
             div()
                 .id("continuous-scroll")
                 .flex_1()
@@ -457,6 +450,8 @@ impl Render for ImageReaderView {
             } else {
                 self.current_page + 1
             };
+            let left_el = self.render_page_box(left, cx);
+            let right_el = self.render_page_box(right, cx);
             div()
                 .id("double-page-scroll")
                 .flex_1()
@@ -466,10 +461,11 @@ impl Render for ImageReaderView {
                 .justify_center()
                 .gap_2()
                 .p_4()
-                .child(self.render_page_box(left))
-                .child(self.render_page_box(right))
+                .child(left_el)
+                .child(right_el)
                 .into_any_element()
         } else {
+            let page_el = self.render_page_box(self.current_page, cx);
             div()
                 .id("single-page-scroll")
                 .flex_1()
@@ -478,7 +474,7 @@ impl Render for ImageReaderView {
                 .items_center()
                 .justify_center()
                 .p_4()
-                .child(self.render_page_box(self.current_page))
+                .child(page_el)
                 .into_any_element()
         };
 

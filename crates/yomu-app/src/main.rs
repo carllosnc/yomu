@@ -21,8 +21,8 @@ use tracing::{error, warn};
 use yomu_shared::{AppSettings, ProgressMap, ProgressStore, SettingsStore, Strings, item_key};
 
 use crate::actions::{
-    BackToLibrary, NextPage, PrevPage, QuitApp, ResetZoom, ToggleDirection, ToggleFullscreen,
-    ToggleLanguage, ToggleLayout, ZoomIn, ZoomOut,
+    BackToLibrary, CopySelection, NextPage, PrevPage, QuitApp, ResetZoom, ToggleDirection,
+    ToggleFullscreen, ToggleLanguage, ToggleLayout, ZoomIn, ZoomOut,
 };
 use crate::assets::{UI_FONT_FAMILY, YomuAssets};
 use crate::cover_cache::CoverCache;
@@ -252,6 +252,12 @@ impl YomuApp {
             reader.update(cx, |r, cx| r.reset_zoom(cx));
         }
     }
+
+    fn on_copy_selection(&mut self, _: &CopySelection, _: &mut Window, cx: &mut Context<Self>) {
+        if let Some(reader) = &self.reader_view {
+            reader.update(cx, |r, cx| r.copy_selection(cx));
+        }
+    }
 }
 
 impl Focusable for YomuApp {
@@ -285,6 +291,7 @@ impl Render for YomuApp {
             .on_action(cx.listener(Self::on_zoom_in))
             .on_action(cx.listener(Self::on_zoom_out))
             .on_action(cx.listener(Self::on_reset_zoom))
+            .on_action(cx.listener(Self::on_copy_selection))
             .size_full()
             .bg(theme::bg_oled_black())
             .text_color(theme::text_primary())

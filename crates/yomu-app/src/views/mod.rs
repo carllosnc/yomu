@@ -2,6 +2,7 @@
 
 pub mod library;
 mod page_source;
+mod pdf_overlay;
 pub mod reader;
 pub mod reader_image;
 pub mod reader_text;

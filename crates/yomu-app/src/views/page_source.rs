@@ -2,11 +2,68 @@
 
 use std::path::Path;
 use std::sync::Arc;
+use std::time::{SystemTime, UNIX_EPOCH};
 
-use gpui::RenderImage;
+use gpui::{IntoElement, ParentElement, RenderImage, Styled, div, px};
 use image::{Frame, RgbaImage};
 use smallvec::smallvec;
-use yomu_core::{ImageArchiveReader, MediaFormat, PdfReader, Result};
+use yomu_core::{
+    ImageArchiveReader, MediaFormat, PageLayout, PdfReader, PdfTextPage, ReadingDirection, Result,
+};
+use yomu_shared::{ReadingPosition, ReadingProgress};
+
+use crate::theme;
+
+pub(super) fn direction_label(direction: ReadingDirection) -> &'static str {
+    match direction {
+        ReadingDirection::Ltr => "LTR",
+        ReadingDirection::Rtl => "RTL",
+        ReadingDirection::Vertical => "VERT",
+    }
+}
+
+pub(super) fn layout_label(layout: PageLayout) -> &'static str {
+    match layout {
+        PageLayout::SinglePage => "1P",
+        PageLayout::DoublePage => "2P",
+        PageLayout::ContinuousScroll => "SCROLL",
+    }
+}
+
+pub(super) fn loading_page_placeholder(index: usize) -> gpui::AnyElement {
+    div()
+        .w(px(360.0))
+        .h(px(520.0))
+        .rounded(theme::radius_lg())
+        .bg(theme::surface_low())
+        .flex()
+        .items_center()
+        .justify_center()
+        .text_sm()
+        .text_color(theme::text_muted())
+        .child(format!("Loading page {}...", index + 1))
+        .into_any_element()
+}
+
+pub(super) fn build_image_progress(
+    current_page: usize,
+    total_pages: usize,
+    direction: ReadingDirection,
+    layout: PageLayout,
+) -> ReadingProgress {
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    ReadingProgress {
+        position: ReadingPosition::Page { page: current_page },
+        total: total_pages,
+        completed: total_pages > 0 && current_page + 1 >= total_pages,
+        last_opened_unix: now,
+        reading_direction: Some(direction),
+        page_layout: Some(layout),
+    }
+}
 
 #[derive(Clone)]
 pub(super) enum PageSource {
@@ -20,6 +77,17 @@ impl PageSource {
             PdfReader::open(path).map(|r| Self::Pdf(Arc::new(r)))
         } else {
             ImageArchiveReader::open(path).map(|r| Self::Archive(Arc::new(r)))
+        }
+    }
+
+    pub(super) fn is_pdf(&self) -> bool {
+        matches!(self, Self::Pdf(_))
+    }
+
+    pub(super) fn extract_text(&self, index: usize) -> Option<Arc<PdfTextPage>> {
+        match self {
+            Self::Archive(_) => None,
+            Self::Pdf(reader) => reader.extract_text(index).ok().map(Arc::new),
         }
     }
 

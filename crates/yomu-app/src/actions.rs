@@ -17,5 +17,6 @@ actions!(
         ZoomOut,
         ResetZoom,
         ToggleFullscreen,
+        CopySelection,
     ]
 );

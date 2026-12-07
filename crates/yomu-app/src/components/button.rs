@@ -3,7 +3,7 @@ use gpui::{
     StatefulInteractiveElement, Styled, Window, div,
 };
 
-use crate::assets::icon;
+use crate::assets::{ICON_ARROW_LEFT, icon};
 use crate::theme;
 
 /// Visual style variants for [`action_button`].
@@ -104,4 +104,34 @@ where
         btn = btn.child(icon(path, 13.0, theme::text_primary()));
     }
     btn.child(label)
+}
+
+/// Renders the compact HUD back-to-library button.
+pub fn hud_back_btn<F>(
+    id: &'static str,
+    label: &'static str,
+    on_click: F,
+) -> gpui::Stateful<gpui::Div>
+where
+    F: Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+{
+    div()
+        .id(id)
+        .cursor_pointer()
+        .px_2p5()
+        .py_1()
+        .rounded(theme::radius_md())
+        .bg(theme::surface_med())
+        .hover(|s| s.bg(theme::surface_high()))
+        .flex()
+        .items_center()
+        .gap_1p5()
+        .on_click(on_click)
+        .child(icon(ICON_ARROW_LEFT, 14.0, theme::text_primary()))
+        .child(
+            div()
+                .text_sm()
+                .text_color(theme::text_primary())
+                .child(label),
+        )
 }

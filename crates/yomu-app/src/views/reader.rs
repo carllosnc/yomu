@@ -147,6 +147,13 @@ impl ReaderView {
             e.update(cx, |v, cx| v.reset_zoom(cx));
         }
     }
+
+    /// Copies selected PDF text to clipboard (image/PDF mode).
+    pub fn copy_selection(&mut self, cx: &mut Context<Self>) {
+        if let ActiveEngine::Image(e) = &self.engine {
+            e.update(cx, |v, cx| v.copy_selection(cx));
+        }
+    }
 }
 
 impl Render for ReaderView {

@@ -1,8 +1,8 @@
 use gpui::{App, KeyBinding};
 
 use crate::actions::{
-    BackToLibrary, Decrement, Increment, NextPage, PrevPage, QuitApp, ResetCounter, ResetZoom,
-    ToggleDirection, ToggleFullscreen, ToggleLanguage, ToggleLayout, ZoomIn, ZoomOut,
+    BackToLibrary, CopySelection, Decrement, Increment, NextPage, PrevPage, QuitApp, ResetCounter,
+    ResetZoom, ToggleDirection, ToggleFullscreen, ToggleLanguage, ToggleLayout, ZoomIn, ZoomOut,
 };
 
 /// Registers global keyboard shortcuts for the application.
@@ -25,6 +25,7 @@ pub fn register_keybindings(cx: &mut App) {
         KeyBinding::new("r", ResetCounter, None),
         KeyBinding::new("l", ToggleLanguage, None),
         KeyBinding::new("ctrl-q", QuitApp, None),
+        KeyBinding::new("ctrl-c", CopySelection, None),
         KeyBinding::new("ctrl-=", Increment, None),
         KeyBinding::new("ctrl--", Decrement, None),
     ]);
