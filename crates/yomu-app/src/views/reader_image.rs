@@ -12,7 +12,7 @@ use gpui::{
     ParentElement, Point, Render, RenderImage, ScrollHandle, ScrollWheelEvent, SharedString,
     StatefulInteractiveElement, Styled, StyledImage, Window, canvas, div, img, px,
 };
-use yomu_core::{LibraryItem, PageLayout, ReadingDirection, ZoomMode};
+use yomu_core::{LibraryItem, MediaFormat, PageLayout, ReadingDirection, ZoomMode};
 use yomu_shared::{ReadingPosition, ReadingProgress, Strings};
 
 use crate::theme;
@@ -41,6 +41,7 @@ pub struct ReaderBackEvent;
 pub struct ImageReaderView {
     item_key: String,
     pub(super) title: String,
+    is_pdf: bool,
     source: Option<PageSource>,
     pub(super) current_page: usize,
     pub(super) total_pages: usize,
@@ -87,6 +88,7 @@ impl ImageReaderView {
         let view = Self {
             item_key,
             title: item.title,
+            is_pdf: item.format == MediaFormat::Pdf,
             source: None,
             current_page: initial_page,
             total_pages: 0,
@@ -392,14 +394,13 @@ impl ImageReaderView {
         cx: &mut Context<Self>,
     ) -> (gpui::AnyElement, (f32, f32)) {
         if let Some(render_img) = self.pages_cache.get(&index).cloned() {
-            let is_pdf = self.source.as_ref().is_some_and(PageSource::is_pdf);
             let vp = self.viewport_size.get();
             let (draw_w, draw_h) = compute_page_draw_size(&render_img, vp, effective_zoom);
             let image_el = img(render_img)
                 .w(px(draw_w))
                 .h(px(draw_h))
                 .object_fit(ObjectFit::Contain);
-            let el = if is_pdf {
+            let el = if self.is_pdf {
                 let overlay = self.pdf_selection.render_overlay(index, cx);
                 div()
                     .relative()
@@ -487,7 +488,11 @@ impl Render for ImageReaderView {
             .overflow_hidden()
             .flex()
             .flex_col()
-            .bg(theme::bg_oled_black())
+            .bg(if self.is_pdf {
+                theme::bg_pdf_surface()
+            } else {
+                theme::bg_oled_black()
+            })
             .child(hud)
             .child(body)
     }
