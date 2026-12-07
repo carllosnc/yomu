@@ -10,6 +10,7 @@ use hayro::vello_cpu::color::palette::css::WHITE;
 use hayro::{PixmapSettings, RenderCache, RenderSettings, render};
 
 use crate::error::{Result, YomuError};
+use crate::reader::pdf_text::{PdfTextPage, extract_page_text};
 
 /// A rasterized PDF page in RGBA8 format.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -74,6 +75,17 @@ impl PdfReader {
             height,
             rgba,
         })
+    }
+
+    /// Extracts selectable text glyph boxes for the 0-based `index` page.
+    pub fn extract_text(&self, index: usize) -> Result<PdfTextPage> {
+        let page = self.pdf.pages().get(index).ok_or_else(|| {
+            YomuError::InvalidState(format!(
+                "PDF page index {index} out of bounds ({})",
+                self.page_count
+            ))
+        })?;
+        extract_page_text(page)
     }
 
     /// Rasterizes the first page as a cover image, if the PDF has at least one page.
