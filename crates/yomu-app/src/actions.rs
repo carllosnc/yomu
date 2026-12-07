@@ -18,5 +18,7 @@ actions!(
         ResetZoom,
         ToggleFullscreen,
         CopySelection,
+        ScrollUp,
+        ScrollDown,
     ]
 );

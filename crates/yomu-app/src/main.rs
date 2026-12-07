@@ -21,8 +21,8 @@ use tracing::{error, warn};
 use yomu_shared::{AppSettings, ProgressMap, ProgressStore, SettingsStore, Strings, item_key};
 
 use crate::actions::{
-    BackToLibrary, CopySelection, NextPage, PrevPage, QuitApp, ResetZoom, ToggleDirection,
-    ToggleFullscreen, ToggleLanguage, ToggleLayout, ZoomIn, ZoomOut,
+    BackToLibrary, CopySelection, NextPage, PrevPage, QuitApp, ResetZoom, ScrollDown, ScrollUp,
+    ToggleDirection, ToggleFullscreen, ToggleLanguage, ToggleLayout, ZoomIn, ZoomOut,
 };
 use crate::assets::{UI_FONT_FAMILY, YomuAssets};
 use crate::cover_cache::CoverCache;
@@ -258,6 +258,18 @@ impl YomuApp {
             reader.update(cx, |r, cx| r.copy_selection(cx));
         }
     }
+
+    fn on_scroll_up(&mut self, _: &ScrollUp, _: &mut Window, cx: &mut Context<Self>) {
+        if let Some(reader) = &self.reader_view {
+            reader.update(cx, |r, cx| r.scroll_by(72.0, cx));
+        }
+    }
+
+    fn on_scroll_down(&mut self, _: &ScrollDown, _: &mut Window, cx: &mut Context<Self>) {
+        if let Some(reader) = &self.reader_view {
+            reader.update(cx, |r, cx| r.scroll_by(-72.0, cx));
+        }
+    }
 }
 
 impl Focusable for YomuApp {
@@ -292,6 +304,8 @@ impl Render for YomuApp {
             .on_action(cx.listener(Self::on_zoom_out))
             .on_action(cx.listener(Self::on_reset_zoom))
             .on_action(cx.listener(Self::on_copy_selection))
+            .on_action(cx.listener(Self::on_scroll_up))
+            .on_action(cx.listener(Self::on_scroll_down))
             .size_full()
             .bg(theme::bg_oled_black())
             .text_color(theme::text_primary())

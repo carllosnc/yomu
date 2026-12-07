@@ -233,6 +233,16 @@ impl ImageReaderView {
         }
     }
 
+    /// Scrolls the page viewport vertically by `dy` logical pixels.
+    pub fn scroll_by(&mut self, dy: f32, cx: &mut Context<Self>) {
+        let mut offset = self.scroll_handle.offset();
+        let max_y = f32::from(self.scroll_handle.max_offset().height).max(0.0);
+        let next_y = (f32::from(offset.y) + dy).clamp(-max_y, 0.0);
+        offset.y = px(next_y);
+        self.scroll_handle.set_offset(offset);
+        cx.notify();
+    }
+
     fn zoom_scale(&self) -> f32 {
         match self.zoom {
             ZoomMode::Custom(s) => s,
@@ -426,6 +436,8 @@ impl Render for ImageReaderView {
         let body = div()
             .id("image-viewport")
             .flex_1()
+            .min_h_0()
+            .min_w_0()
             .overflow_scroll()
             .track_scroll(&self.scroll_handle)
             .on_scroll_wheel(cx.listener(Self::on_wheel))
@@ -435,6 +447,7 @@ impl Render for ImageReaderView {
 
         div()
             .size_full()
+            .overflow_hidden()
             .flex()
             .flex_col()
             .bg(theme::bg_oled_black())

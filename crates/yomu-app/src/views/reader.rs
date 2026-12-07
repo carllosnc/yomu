@@ -154,6 +154,13 @@ impl ReaderView {
             e.update(cx, |v, cx| v.copy_selection(cx));
         }
     }
+
+    /// Scrolls vertically by `dy` logical pixels (image/PDF mode).
+    pub fn scroll_by(&mut self, dy: f32, cx: &mut Context<Self>) {
+        if let ActiveEngine::Image(e) = &self.engine {
+            e.update(cx, |v, cx| v.scroll_by(dy, cx));
+        }
+    }
 }
 
 impl Render for ReaderView {
