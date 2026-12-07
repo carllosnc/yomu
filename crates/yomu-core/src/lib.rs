@@ -6,8 +6,14 @@
 
 /// Domain error types and `Result` alias.
 pub mod error;
+/// Library domain models and OS-folder scanner.
+pub mod library;
+/// Natural (numeric-aware) string comparison.
+pub mod natural_sort;
 /// Core application state and language primitives.
 pub mod state;
 
 pub use error::{Result, YomuError};
+pub use library::{CategoryNode, LibraryItem, LibraryScanner, LibraryTree, MediaFormat, MediaKind};
+pub use natural_sort::natural_cmp;
 pub use state::{AppInfo, AppState, Language, ThemeMode};
