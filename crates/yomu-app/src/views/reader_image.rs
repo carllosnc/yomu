@@ -488,11 +488,7 @@ impl Render for ImageReaderView {
             .overflow_hidden()
             .flex()
             .flex_col()
-            .bg(if self.is_pdf {
-                theme::bg_pdf_surface()
-            } else {
-                theme::bg_oled_black()
-            })
+            .bg(theme::bg_reader_surface())
             .child(hud)
             .child(body)
     }

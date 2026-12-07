@@ -8,7 +8,7 @@ use yomu_shared::ReaderTheme;
 
 pub const ACCENT_HEX: u32 = 0x2fe50b;
 pub const BG_OLED_BLACK_HEX: u32 = 0x000000;
-pub const BG_PDF_SURFACE_HEX: u32 = 0x161616;
+pub const BG_READER_SURFACE_HEX: u32 = 0x161616;
 pub const ZINC_50_HEX: u32 = 0xfafafa;
 pub const ZINC_100_HEX: u32 = 0xf4f4f5;
 pub const ZINC_200_HEX: u32 = 0xe4e4e7;
@@ -52,8 +52,8 @@ pub fn bg_oled_black() -> Hsla {
     rgb(BG_OLED_BLACK_HEX).into()
 }
 
-pub fn bg_pdf_surface() -> Hsla {
-    rgb(BG_PDF_SURFACE_HEX).into()
+pub fn bg_reader_surface() -> Hsla {
+    rgb(BG_READER_SURFACE_HEX).into()
 }
 
 pub fn accent() -> Hsla {
