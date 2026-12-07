@@ -18,5 +18,8 @@ pub mod state;
 pub use error::{Result, YomuError};
 pub use library::{CategoryNode, LibraryItem, LibraryScanner, LibraryTree, MediaFormat, MediaKind};
 pub use natural_sort::natural_cmp;
-pub use reader::{ImageArchiveReader, PageLayout, ReadingDirection, ZoomMode};
+pub use reader::{
+    BookMetadata, Chapter, ImageArchiveReader, PageLayout, ReadingDirection, TextBlock,
+    TextBookReader, TocEntry, ZoomMode,
+};
 pub use state::{AppInfo, AppState, Language, ThemeMode};
