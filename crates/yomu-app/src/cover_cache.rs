@@ -3,10 +3,11 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use image::DynamicImage;
 use image::imageops::FilterType;
 use sha2::{Digest, Sha256};
 use tracing::warn;
-use yomu_core::{ImageArchiveReader, MediaFormat, TextBookReader};
+use yomu_core::{ImageArchiveReader, MediaFormat, PdfReader, TextBookReader};
 
 const THUMB_MAX_WIDTH: u32 = 320;
 const THUMB_MAX_HEIGHT: u32 = 480;
@@ -50,21 +51,33 @@ impl CoverCache {
             return Some(out_path);
         }
 
-        let cover_bytes = match format {
-            MediaFormat::Cbz | MediaFormat::ImageFolder => ImageArchiveReader::open(item_path)
+        let decoded = if format == MediaFormat::Pdf {
+            let page = PdfReader::open(item_path)
                 .ok()
-                .and_then(|r| r.cover_bytes().ok().flatten()),
-            MediaFormat::Epub => TextBookReader::open(item_path)
-                .ok()
-                .and_then(|r| r.cover_bytes().ok().flatten()),
-            MediaFormat::Txt | MediaFormat::Md => None,
-        }?;
+                .and_then(|r| r.cover_rgba().ok().flatten())?;
+            let rgba = image::RgbaImage::from_raw(page.width, page.height, page.rgba)?;
+            DynamicImage::ImageRgba8(rgba)
+        } else {
+            let cover_bytes = match format {
+                MediaFormat::Cbz
+                | MediaFormat::Cbr
+                | MediaFormat::Cb7
+                | MediaFormat::Cbt
+                | MediaFormat::ImageFolder => ImageArchiveReader::open(item_path)
+                    .ok()
+                    .and_then(|r| r.cover_bytes().ok().flatten()),
+                MediaFormat::Epub => TextBookReader::open(item_path)
+                    .ok()
+                    .and_then(|r| r.cover_bytes().ok().flatten()),
+                MediaFormat::Pdf | MediaFormat::Txt | MediaFormat::Md => None,
+            }?;
 
-        let decoded = match image::load_from_memory(&cover_bytes) {
-            Ok(img) => img,
-            Err(err) => {
-                warn!(path = %item_path.display(), error = %err, "Failed to decode cover image");
-                return None;
+            match image::load_from_memory(&cover_bytes) {
+                Ok(img) => img,
+                Err(err) => {
+                    warn!(path = %item_path.display(), error = %err, "Failed to decode cover image");
+                    return None;
+                }
             }
         };
 
@@ -122,5 +135,36 @@ mod tests {
 
         let dims = image::image_dimensions(&thumb).expect("read dims");
         assert!(dims.0 <= 320);
+    }
+
+    #[test]
+    fn generates_png_thumbnail_for_pdf() {
+        let dir = TempDir::new().expect("tempdir");
+        let cache = CoverCache::at_dir(dir.path().join("cache"));
+        let pdf_path = dir.path().join("doc.pdf");
+
+        let mut pdf = Vec::new();
+        pdf.extend_from_slice(b"%PDF-1.4\n");
+        let o1 = pdf.len();
+        pdf.extend_from_slice(b"1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n");
+        let o2 = pdf.len();
+        pdf.extend_from_slice(b"2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n");
+        let o3 = pdf.len();
+        pdf.extend_from_slice(
+            b"3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 120 180] >>\nendobj\n",
+        );
+        let xref_pos = pdf.len();
+        pdf.extend_from_slice(
+            format!(
+                "xref\n0 4\n0000000000 65535 f \n{o1:010} 00000 n \n{o2:010} 00000 n \n{o3:010} 00000 n \ntrailer\n<< /Size 4 /Root 1 0 R >>\nstartxref\n{xref_pos}\n%%EOF\n"
+            )
+            .as_bytes(),
+        );
+        fs::write(&pdf_path, pdf).expect("write pdf");
+
+        let thumb = cache
+            .get_or_generate("doc.pdf", &pdf_path, MediaFormat::Pdf)
+            .expect("pdf thumbnail generated");
+        assert!(thumb.exists());
     }
 }

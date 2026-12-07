@@ -10,14 +10,13 @@ use gpui::{
     Render, RenderImage, SharedString, StatefulInteractiveElement, Styled, StyledImage, Window,
     div, img, px,
 };
-use image::Frame;
-use smallvec::smallvec;
-use yomu_core::{ImageArchiveReader, LibraryItem, PageLayout, ReadingDirection, ZoomMode};
+use yomu_core::{LibraryItem, PageLayout, ReadingDirection, ZoomMode};
 use yomu_shared::{ReadingPosition, ReadingProgress, Strings};
 
 use crate::assets::{ICON_ARROW_LEFT, ICON_ARROW_RIGHT, ICON_LAYOUT, ICON_MINUS, ICON_PLUS, icon};
 use crate::components::{hud_icon_btn, hud_pill_btn};
 use crate::theme;
+use crate::views::page_source::PageSource;
 
 const MAX_CACHED_PAGES: usize = 9;
 
@@ -34,11 +33,11 @@ pub struct ImageProgressEvent {
 #[derive(Debug, Clone, Copy)]
 pub struct ReaderBackEvent;
 
-/// GPUI view for reading image-based comics and manga.
+/// GPUI view for reading image-based comics, manga, and PDFs.
 pub struct ImageReaderView {
     item_key: String,
     title: String,
-    reader: Option<Arc<ImageArchiveReader>>,
+    source: Option<PageSource>,
     current_page: usize,
     total_pages: usize,
     direction: ReadingDirection,
@@ -83,7 +82,7 @@ impl ImageReaderView {
         let view = Self {
             item_key,
             title: item.title,
-            reader: None,
+            source: None,
             current_page: initial_page,
             total_pages: 0,
             direction,
@@ -96,21 +95,22 @@ impl ImageReaderView {
         };
 
         let path: PathBuf = item.path;
+        let format = item.format;
         let executor = cx.background_executor().clone();
         cx.spawn(async move |this, cx| {
             let res = executor
-                .spawn(async move { ImageArchiveReader::open(&path).map(Arc::new) })
+                .spawn(async move { PageSource::open(&path, format) })
                 .await;
             let _ = this.update(cx, |view, cx| {
                 match res {
-                    Ok(reader) => {
-                        view.total_pages = reader.page_count();
+                    Ok(source) => {
+                        view.total_pages = source.page_count();
                         if view.total_pages > 0 {
                             view.current_page = view.current_page.min(view.total_pages - 1);
                         } else {
                             view.current_page = 0;
                         }
-                        view.reader = Some(reader);
+                        view.source = Some(source);
                         view.prefetch_around_current(cx);
                         view.emit_progress(cx);
                     }
@@ -252,7 +252,7 @@ impl ImageReaderView {
         if self.pages_cache.contains_key(&index) || self.in_flight.contains(&index) {
             return;
         }
-        let Some(reader) = self.reader.clone() else {
+        let Some(source) = self.source.clone() else {
             return;
         };
         self.in_flight.insert(index);
@@ -261,14 +261,7 @@ impl ImageReaderView {
 
         cx.spawn(async move |this, cx| {
             let decoded = executor
-                .spawn(async move {
-                    let bytes = reader.page_bytes(index).ok()?;
-                    let mut rgba = image::load_from_memory(&bytes).ok()?.into_rgba8();
-                    for px_bytes in rgba.as_chunks_mut::<4>().0 {
-                        px_bytes.swap(0, 2);
-                    }
-                    Some(Arc::new(RenderImage::new(smallvec![Frame::new(rgba)])))
-                })
+                .spawn(async move { source.decode_page(index) })
                 .await;
 
             let _ = this.update(cx, |view, cx| {

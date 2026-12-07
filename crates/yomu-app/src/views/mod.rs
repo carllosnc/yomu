@@ -1,6 +1,7 @@
 //! Application views for Yomu.
 
 pub mod library;
+mod page_source;
 pub mod reader;
 pub mod reader_image;
 pub mod reader_text;

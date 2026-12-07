@@ -16,7 +16,11 @@ use crate::theme;
 fn format_badge(format: MediaFormat) -> &'static str {
     match format {
         MediaFormat::Cbz => "CBZ",
+        MediaFormat::Cbr => "CBR",
+        MediaFormat::Cb7 => "CB7",
+        MediaFormat::Cbt => "CBT",
         MediaFormat::ImageFolder => "IMG",
+        MediaFormat::Pdf => "PDF",
         MediaFormat::Epub => "EPUB",
         MediaFormat::Txt => "TXT",
         MediaFormat::Md => "MD",
