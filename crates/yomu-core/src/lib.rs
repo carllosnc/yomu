@@ -19,7 +19,8 @@ pub use error::{Result, YomuError};
 pub use library::{CategoryNode, LibraryItem, LibraryScanner, LibraryTree, MediaFormat, MediaKind};
 pub use natural_sort::natural_cmp;
 pub use reader::{
-    BookMetadata, Chapter, ImageArchiveReader, PageLayout, PdfGlyphBox, PdfReader, PdfTextPage,
-    ReadingDirection, RenderedPage, TextBlock, TextBookReader, TocEntry, ZoomMode,
+    BookMetadata, Chapter, ImageArchiveReader, PageLayout, PanelRect, PdfGlyphBox, PdfReader,
+    PdfTextPage, ReadingDirection, RenderedPage, TextBlock, TextBookReader, TocEntry, ZoomMode,
+    detect_panels,
 };
 pub use state::{AppInfo, AppState, Language, ThemeMode};

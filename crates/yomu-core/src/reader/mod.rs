@@ -4,11 +4,13 @@ use serde::{Deserialize, Serialize};
 
 mod epub_parse;
 pub mod image_archive;
+pub mod panel;
 pub mod pdf;
 pub mod pdf_text;
 pub mod text_book;
 
 pub use image_archive::ImageArchiveReader;
+pub use panel::{PanelRect, detect_panels};
 pub use pdf::{PdfReader, RenderedPage};
 pub use pdf_text::{PdfGlyphBox, PdfTextPage};
 pub use text_book::{BookMetadata, Chapter, TextBlock, TextBookReader, TocEntry};
