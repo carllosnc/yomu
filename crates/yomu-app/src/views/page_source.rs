@@ -9,10 +9,29 @@ use image::{Frame, RgbaImage};
 use smallvec::smallvec;
 use yomu_core::{
     ImageArchiveReader, MediaFormat, PageLayout, PdfReader, PdfTextPage, ReadingDirection, Result,
+    ZoomMode,
 };
 use yomu_shared::{ReadingPosition, ReadingProgress};
 
 use crate::theme;
+
+pub(super) fn zoom_label(zoom: ZoomMode) -> String {
+    match zoom {
+        ZoomMode::FitPage => "FIT".to_string(),
+        ZoomMode::FitWidth => "FIT W".to_string(),
+        ZoomMode::FitHeight => "FIT H".to_string(),
+        ZoomMode::Original => "100%".to_string(),
+        ZoomMode::Custom(s) => format!("{}%", (s * 100.0).round() as i32),
+    }
+}
+
+pub(super) fn base_logical_size(render_img: &RenderImage, is_pdf: bool) -> (f32, f32) {
+    let sz = render_img.size(0);
+    let divisor = if is_pdf { 2.0 } else { 1.0 };
+    let w = (sz.width.0 as f32 / divisor).max(1.0);
+    let h = (sz.height.0 as f32 / divisor).max(1.0);
+    (w, h)
+}
 
 pub(super) fn direction_label(direction: ReadingDirection) -> &'static str {
     match direction {

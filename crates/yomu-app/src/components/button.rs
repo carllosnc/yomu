@@ -78,7 +78,7 @@ where
 /// Renders a compact pill HUD button with optional leading icon.
 pub fn hud_pill_btn<F>(
     id: &'static str,
-    label: &'static str,
+    label: impl Into<gpui::SharedString>,
     icon_path: Option<&'static str>,
     on_click: F,
 ) -> gpui::Stateful<gpui::Div>
@@ -103,7 +103,7 @@ where
     if let Some(path) = icon_path {
         btn = btn.child(icon(path, 13.0, theme::text_primary()));
     }
-    btn.child(label)
+    btn.child(label.into())
 }
 
 /// Renders the compact HUD back-to-library button.

@@ -5,6 +5,7 @@ mod page_source;
 mod pdf_overlay;
 pub mod reader;
 pub mod reader_image;
+mod reader_image_hud;
 pub mod reader_text;
 
 pub use library::{AddRootEvent, LibraryView, OpenItemEvent};

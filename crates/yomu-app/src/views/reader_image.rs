@@ -5,18 +5,16 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use gpui::{
-    ClipboardItem, Context, EventEmitter, FontWeight, InteractiveElement, IntoElement, ObjectFit,
-    ParentElement, Render, RenderImage, SharedString, StatefulInteractiveElement, Styled,
-    StyledImage, Window, div, img, px,
+    ClipboardItem, Context, EventEmitter, InteractiveElement, IntoElement, ObjectFit,
+    ParentElement, Point, Render, RenderImage, ScrollHandle, ScrollWheelEvent, SharedString,
+    StatefulInteractiveElement, Styled, StyledImage, Window, div, img, px,
 };
 use yomu_core::{LibraryItem, PageLayout, ReadingDirection, ZoomMode};
 use yomu_shared::{ReadingPosition, ReadingProgress, Strings};
 
-use crate::assets::{ICON_ARROW_LEFT, ICON_ARROW_RIGHT, ICON_LAYOUT, ICON_MINUS, ICON_PLUS};
-use crate::components::{hud_back_btn, hud_icon_btn, hud_pill_btn};
 use crate::theme;
 use crate::views::page_source::{
-    PageSource, build_image_progress, direction_label, layout_label, loading_page_placeholder,
+    PageSource, base_logical_size, build_image_progress, loading_page_placeholder,
 };
 use crate::views::pdf_overlay::PdfSelectionState;
 
@@ -38,18 +36,19 @@ pub struct ReaderBackEvent;
 /// GPUI view for reading image-based comics, manga, and PDFs.
 pub struct ImageReaderView {
     item_key: String,
-    title: String,
+    pub(super) title: String,
     source: Option<PageSource>,
-    current_page: usize,
-    total_pages: usize,
-    direction: ReadingDirection,
-    layout: PageLayout,
-    zoom: ZoomMode,
+    pub(super) current_page: usize,
+    pub(super) total_pages: usize,
+    pub(super) direction: ReadingDirection,
+    pub(super) layout: PageLayout,
+    pub(super) zoom: ZoomMode,
+    scroll_handle: ScrollHandle,
     pages_cache: HashMap<usize, Arc<RenderImage>>,
     in_flight: HashSet<usize>,
     pub(super) pdf_selection: PdfSelectionState,
     error: Option<String>,
-    strings: Strings,
+    pub(super) strings: Strings,
 }
 
 impl EventEmitter<ImageProgressEvent> for ImageReaderView {}
@@ -91,6 +90,7 @@ impl ImageReaderView {
             direction,
             layout,
             zoom: ZoomMode::FitPage,
+            scroll_handle: ScrollHandle::new(),
             pages_cache: HashMap::new(),
             in_flight: HashSet::new(),
             pdf_selection: PdfSelectionState::default(),
@@ -144,6 +144,7 @@ impl ImageReaderView {
         if next != self.current_page {
             self.current_page = next;
             self.pdf_selection.clear();
+            self.scroll_handle.set_offset(Point::default());
             self.prefetch_around_current(cx);
             self.emit_progress(cx);
             cx.notify();
@@ -164,6 +165,7 @@ impl ImageReaderView {
         if prev != self.current_page {
             self.current_page = prev;
             self.pdf_selection.clear();
+            self.scroll_handle.set_offset(Point::default());
             self.prefetch_around_current(cx);
             self.emit_progress(cx);
             cx.notify();
@@ -196,23 +198,31 @@ impl ImageReaderView {
         cx.notify();
     }
 
-    /// Increases zoom factor.
+    /// Increases zoom factor smoothly.
     pub fn zoom_in(&mut self, cx: &mut Context<Self>) {
-        let next = (self.zoom_scale() + 0.15).min(3.0);
-        self.zoom = ZoomMode::Custom(next);
-        cx.notify();
+        self.apply_zoom_factor(1.12, cx);
     }
 
-    /// Decreases zoom factor.
+    /// Decreases zoom factor smoothly.
     pub fn zoom_out(&mut self, cx: &mut Context<Self>) {
-        let next = (self.zoom_scale() - 0.15).max(0.4);
-        self.zoom = ZoomMode::Custom(next);
+        self.apply_zoom_factor(1.0 / 1.12, cx);
+    }
+
+    /// Cycles between `FitPage`, `FitWidth`, and `100%`.
+    pub fn cycle_zoom_mode(&mut self, cx: &mut Context<Self>) {
+        self.zoom = match self.zoom {
+            ZoomMode::FitPage => ZoomMode::FitWidth,
+            ZoomMode::FitWidth => ZoomMode::Custom(1.0),
+            _ => ZoomMode::FitPage,
+        };
+        self.scroll_handle.set_offset(Point::default());
         cx.notify();
     }
 
     /// Resets zoom to `FitPage`.
     pub fn reset_zoom(&mut self, cx: &mut Context<Self>) {
         self.zoom = ZoomMode::FitPage;
+        self.scroll_handle.set_offset(Point::default());
         cx.notify();
     }
 
@@ -227,6 +237,31 @@ impl ImageReaderView {
         match self.zoom {
             ZoomMode::Custom(s) => s,
             _ => 1.0,
+        }
+    }
+
+    fn apply_zoom_factor(&mut self, factor: f32, cx: &mut Context<Self>) {
+        let old = self.zoom_scale();
+        let next = (old * factor).clamp(0.25, 4.0);
+        let ratio = next / old;
+        let offset = self.scroll_handle.offset();
+        self.scroll_handle.set_offset(Point::new(
+            px(f32::from(offset.x) * ratio),
+            px(f32::from(offset.y) * ratio),
+        ));
+        self.zoom = ZoomMode::Custom(next);
+        cx.notify();
+    }
+
+    fn on_wheel(&mut self, ev: &ScrollWheelEvent, _: &mut Window, cx: &mut Context<Self>) {
+        if ev.modifiers.control || ev.modifiers.platform {
+            let delta = ev.delta.pixel_delta(px(24.0));
+            let dy = f32::from(delta.y);
+            if dy > 0.0 {
+                self.apply_zoom_factor(1.08, cx);
+            } else if dy < 0.0 {
+                self.apply_zoom_factor(1.0 / 1.08, cx);
+            }
         }
     }
 
@@ -303,22 +338,33 @@ impl ImageReaderView {
 
     fn render_page_box(&mut self, index: usize, cx: &mut Context<Self>) -> gpui::AnyElement {
         if let Some(render_img) = self.pages_cache.get(&index).cloned() {
-            let scale = self.zoom_scale();
+            let is_pdf = self.source.as_ref().is_some_and(PageSource::is_pdf);
+            let (base_w, base_h) = base_logical_size(&render_img, is_pdf);
             let mut image_el = img(render_img).object_fit(ObjectFit::Contain);
-            if let ZoomMode::Custom(_) = self.zoom {
-                image_el = image_el.w(px(800.0 * scale)).h(px(1150.0 * scale));
-            } else {
-                image_el = image_el.max_w_full().max_h_full();
+            match self.zoom {
+                ZoomMode::Custom(scale) => {
+                    image_el = image_el.w(px(base_w * scale)).h(px(base_h * scale));
+                }
+                ZoomMode::Original => {
+                    image_el = image_el.w(px(base_w)).h(px(base_h));
+                }
+                ZoomMode::FitWidth => {
+                    image_el = image_el.w_full();
+                }
+                ZoomMode::FitPage | ZoomMode::FitHeight => {
+                    image_el = image_el.max_w_full().max_h_full();
+                }
             }
-            if self.source.as_ref().is_some_and(PageSource::is_pdf) {
+            if is_pdf {
                 let overlay = self.pdf_selection.render_overlay(index, cx);
                 div()
                     .relative()
+                    .m_auto()
                     .child(image_el)
                     .child(overlay)
                     .into_any_element()
             } else {
-                image_el.into_any_element()
+                div().m_auto().child(image_el).into_any_element()
             }
         } else {
             loading_page_placeholder(index)
@@ -328,95 +374,11 @@ impl ImageReaderView {
 
 impl Render for ImageReaderView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let dir_label = direction_label(self.direction);
-        let layout_label = layout_label(self.layout);
-        let page_counter = if self.total_pages == 0 {
-            "0 / 0".to_string()
-        } else {
-            format!("{} / {}", self.current_page + 1, self.total_pages)
-        };
+        let hud = self.render_hud(cx);
 
-        let hud = div()
-            .w_full()
-            .h(px(48.0))
-            .px_4()
-            .bg(theme::surface_low())
-            .border_b_1()
-            .border_color(theme::border_subtle())
-            .flex()
-            .items_center()
-            .justify_between()
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_3()
-                    .child(hud_back_btn(
-                        "reader-back",
-                        self.strings.back_to_library,
-                        cx.listener(|_, _, _, cx| cx.emit(ReaderBackEvent)),
-                    ))
-                    .child(
-                        div()
-                            .text_sm()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(theme::text_primary())
-                            .truncate()
-                            .child(SharedString::from(self.title.clone())),
-                    ),
-            )
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .child(hud_icon_btn(
-                        "prev-page-btn",
-                        ICON_ARROW_LEFT,
-                        cx.listener(|this, _, _, cx| this.prev_page(cx)),
-                    ))
-                    .child(
-                        div()
-                            .px_2()
-                            .text_sm()
-                            .text_color(theme::text_secondary())
-                            .child(page_counter),
-                    )
-                    .child(hud_icon_btn(
-                        "next-page-btn",
-                        ICON_ARROW_RIGHT,
-                        cx.listener(|this, _, _, cx| this.next_page(cx)),
-                    ))
-                    .child(hud_pill_btn(
-                        "dir-btn",
-                        dir_label,
-                        None,
-                        cx.listener(|this, _, _, cx| this.toggle_direction(cx)),
-                    ))
-                    .child(hud_pill_btn(
-                        "layout-btn",
-                        layout_label,
-                        Some(ICON_LAYOUT),
-                        cx.listener(|this, _, _, cx| this.toggle_layout(cx)),
-                    ))
-                    .child(hud_icon_btn(
-                        "zoom-out-btn",
-                        ICON_MINUS,
-                        cx.listener(|this, _, _, cx| this.zoom_out(cx)),
-                    ))
-                    .child(hud_icon_btn(
-                        "zoom-in-btn",
-                        ICON_PLUS,
-                        cx.listener(|this, _, _, cx| this.zoom_in(cx)),
-                    )),
-            );
-
-        let body = if let Some(err) = &self.error {
+        let body_inner = if let Some(err) = &self.error {
             div()
-                .flex_1()
-                .flex()
-                .items_center()
-                .justify_center()
+                .m_auto()
                 .text_sm()
                 .text_color(theme::text_secondary())
                 .child(SharedString::from(err.clone()))
@@ -428,14 +390,11 @@ impl Render for ImageReaderView {
                 .map(|idx| self.render_page_box(idx, cx))
                 .collect();
             div()
-                .id("continuous-scroll")
-                .flex_1()
-                .overflow_y_scroll()
+                .m_auto()
                 .flex()
                 .flex_col()
                 .items_center()
                 .gap_3()
-                .p_4()
                 .children(pages)
                 .into_any_element()
         } else if self.layout == PageLayout::DoublePage && self.current_page + 1 < self.total_pages
@@ -453,30 +412,26 @@ impl Render for ImageReaderView {
             let left_el = self.render_page_box(left, cx);
             let right_el = self.render_page_box(right, cx);
             div()
-                .id("double-page-scroll")
-                .flex_1()
-                .overflow_scroll()
+                .m_auto()
                 .flex()
                 .items_center()
-                .justify_center()
                 .gap_2()
-                .p_4()
                 .child(left_el)
                 .child(right_el)
                 .into_any_element()
         } else {
-            let page_el = self.render_page_box(self.current_page, cx);
-            div()
-                .id("single-page-scroll")
-                .flex_1()
-                .overflow_scroll()
-                .flex()
-                .items_center()
-                .justify_center()
-                .p_4()
-                .child(page_el)
-                .into_any_element()
+            self.render_page_box(self.current_page, cx)
         };
+
+        let body = div()
+            .id("image-viewport")
+            .flex_1()
+            .overflow_scroll()
+            .track_scroll(&self.scroll_handle)
+            .on_scroll_wheel(cx.listener(Self::on_wheel))
+            .flex()
+            .p_4()
+            .child(body_inner);
 
         div()
             .size_full()
