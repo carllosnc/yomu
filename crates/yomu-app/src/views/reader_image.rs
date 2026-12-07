@@ -64,7 +64,7 @@ impl ImageReaderView {
         item_key: String,
         initial_progress: Option<ReadingProgress>,
         default_direction: ReadingDirection,
-        default_layout: PageLayout,
+        _default_layout: PageLayout,
         strings: Strings,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -79,10 +79,7 @@ impl ImageReaderView {
             .as_ref()
             .and_then(|p| p.reading_direction)
             .unwrap_or(default_direction);
-        let layout = initial_progress
-            .as_ref()
-            .and_then(|p| p.page_layout)
-            .unwrap_or(default_layout);
+        let layout = PageLayout::SinglePage;
 
         let view = Self {
             item_key,
@@ -190,17 +187,8 @@ impl ImageReaderView {
         cx.notify();
     }
 
-    /// Cycles page layout (`SinglePage` -> `DoublePage` -> `ContinuousScroll`).
-    pub fn toggle_layout(&mut self, cx: &mut Context<Self>) {
-        self.layout = match self.layout {
-            PageLayout::SinglePage => PageLayout::DoublePage,
-            PageLayout::DoublePage => PageLayout::ContinuousScroll,
-            PageLayout::ContinuousScroll => PageLayout::SinglePage,
-        };
-        self.prefetch_around_current(cx);
-        self.emit_progress(cx);
-        cx.notify();
-    }
+    /// Page layout is fixed to single-page for now.
+    pub fn toggle_layout(&mut self, _cx: &mut Context<Self>) {}
 
     /// Increases zoom factor smoothly.
     pub fn zoom_in(&mut self, cx: &mut Context<Self>) {
@@ -410,50 +398,6 @@ impl Render for ImageReaderView {
                 .text_sm()
                 .text_color(theme::text_secondary())
                 .child(SharedString::from(err.clone()))
-                .into_any_element()
-        } else if self.layout == PageLayout::ContinuousScroll {
-            let start = self.current_page.saturating_sub(1);
-            let end = (self.current_page + 3).min(self.total_pages);
-            let pages: Vec<_> = (start..end)
-                .map(|idx| self.render_page_box(idx, cx).0)
-                .collect();
-            div()
-                .w_full()
-                .p_4()
-                .flex()
-                .flex_col()
-                .items_center()
-                .gap_3()
-                .children(pages)
-                .into_any_element()
-        } else if self.layout == PageLayout::DoublePage && self.current_page + 1 < self.total_pages
-        {
-            let left = if self.direction == ReadingDirection::Rtl {
-                self.current_page + 1
-            } else {
-                self.current_page
-            };
-            let right = if self.direction == ReadingDirection::Rtl {
-                self.current_page
-            } else {
-                self.current_page + 1
-            };
-            let (left_el, (lw, lh)) = self.render_page_box(left, cx);
-            let (right_el, (rw, rh)) = self.render_page_box(right, cx);
-            let total_w = lw + rw + 8.0;
-            let max_h = lh.max(rh);
-            let pad_x = ((vp.0 - total_w) * 0.5).max(16.0);
-            let pad_y = ((vp.1 - max_h) * 0.5).max(16.0);
-            div()
-                .pl(px(pad_x))
-                .pt(px(pad_y))
-                .pr_4()
-                .pb_4()
-                .flex()
-                .items_center()
-                .gap_2()
-                .child(left_el)
-                .child(right_el)
                 .into_any_element()
         } else {
             let (page_el, (pw, ph)) = self.render_page_box(self.current_page, cx);
