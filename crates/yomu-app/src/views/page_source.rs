@@ -46,22 +46,6 @@ pub(super) fn compute_page_draw_size(
     }
 }
 
-pub(super) fn direction_label(direction: ReadingDirection) -> &'static str {
-    match direction {
-        ReadingDirection::Ltr => "LTR",
-        ReadingDirection::Rtl => "RTL",
-        ReadingDirection::Vertical => "VERT",
-    }
-}
-
-pub(super) fn layout_label(layout: PageLayout) -> &'static str {
-    match layout {
-        PageLayout::SinglePage => "1P",
-        PageLayout::DoublePage => "2P",
-        PageLayout::ContinuousScroll => "SCROLL",
-    }
-}
-
 pub(super) fn loading_page_placeholder(_index: usize) -> gpui::AnyElement {
     div()
         .size_full()

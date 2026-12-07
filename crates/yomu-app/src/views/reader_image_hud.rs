@@ -2,16 +2,14 @@
 
 use gpui::{Context, FontWeight, IntoElement, ParentElement, SharedString, Styled, div, px};
 
-use crate::assets::{ICON_ARROW_LEFT, ICON_ARROW_RIGHT, ICON_LAYOUT, ICON_MINUS, ICON_PLUS};
+use crate::assets::{ICON_ARROW_LEFT, ICON_ARROW_RIGHT, ICON_MINUS, ICON_PLUS};
 use crate::components::{hud_back_btn, hud_icon_btn, hud_pill_btn};
 use crate::theme;
-use crate::views::page_source::{direction_label, layout_label, zoom_label};
+use crate::views::page_source::zoom_label;
 use crate::views::reader_image::{ImageReaderView, ReaderBackEvent};
 
 impl ImageReaderView {
     pub(super) fn render_hud(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let dir_label = direction_label(self.direction);
-        let layout_label = layout_label(self.layout);
         let page_counter = if self.total_pages == 0 {
             "0 / 0".to_string()
         } else {
@@ -68,18 +66,6 @@ impl ImageReaderView {
                         "next-page-btn",
                         ICON_ARROW_RIGHT,
                         cx.listener(|this, _, _, cx| this.next_page(cx)),
-                    ))
-                    .child(hud_pill_btn(
-                        "dir-btn",
-                        dir_label,
-                        None,
-                        cx.listener(|this, _, _, cx| this.toggle_direction(cx)),
-                    ))
-                    .child(hud_pill_btn(
-                        "layout-btn",
-                        layout_label,
-                        Some(ICON_LAYOUT),
-                        cx.listener(|this, _, _, cx| this.toggle_layout(cx)),
                     ))
                     .child(hud_icon_btn(
                         "zoom-out-btn",
