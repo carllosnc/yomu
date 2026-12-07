@@ -33,6 +33,7 @@ impl CoverCache {
     /// Returns the deterministic PNG thumbnail path for `item_key`.
     pub fn cached_path(&self, item_key: &str) -> PathBuf {
         let mut hasher = Sha256::new();
+        hasher.update(b"v2:");
         hasher.update(item_key.as_bytes());
         let digest = hasher.finalize();
         let hex: String = digest.iter().map(|b| format!("{b:02x}")).collect();
