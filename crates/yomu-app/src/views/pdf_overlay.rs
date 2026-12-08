@@ -52,6 +52,21 @@ impl PdfSelectionState {
         self.selected = None;
     }
 
+    fn reflow_pdf_lines(raw: &str) -> String {
+        let mut out = String::with_capacity(raw.len());
+        for line in raw.lines() {
+            let trimmed = line.trim();
+            if trimmed.is_empty() {
+                continue;
+            }
+            if !out.is_empty() {
+                out.push(' ');
+            }
+            out.push_str(trimmed);
+        }
+        out
+    }
+
     #[cfg(test)]
     pub(super) fn set_selected_for_test(&mut self, page: usize, indices: Vec<usize>) {
         self.selected = Some((page, indices));
@@ -63,7 +78,7 @@ impl PdfSelectionState {
             return None;
         }
         let text_page = self.text_cache.get(page)?;
-        let out = text_page.selected_string(indices);
+        let out = Self::reflow_pdf_lines(&text_page.selected_string(indices));
         if out.is_empty() { None } else { Some(out) }
     }
 
@@ -339,5 +354,21 @@ mod tests {
         assert!((merged[0].x1 - 0.165).abs() < 1e-5);
         assert!((merged[1].x0 - 0.10).abs() < 1e-5);
         assert!((merged[1].x1 - 0.135).abs() < 1e-5);
+    }
+
+    #[test]
+    fn selected_text_reflows_pdf_line_breaks() {
+        let mut state = PdfSelectionState::default();
+        let page = PdfTextPage {
+            glyphs: vec![
+                glyph("H", 0.10, 0.10, 0.02, 0.03),
+                glyph("i", 0.12, 0.10, 0.01, 0.03),
+                glyph("O", 0.10, 0.20, 0.02, 0.03),
+                glyph("K", 0.12, 0.20, 0.02, 0.03),
+            ],
+        };
+        state.insert_text(0, Arc::new(page));
+        state.set_selected_for_test(0, vec![0, 1, 2, 3]);
+        assert_eq!(state.selected_text().as_deref(), Some("Hi OK"));
     }
 }

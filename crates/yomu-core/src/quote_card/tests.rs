@@ -152,3 +152,15 @@ fn handles_utf8_accents_and_missing_metadata() {
         Some("Page 42")
     );
 }
+
+#[test]
+fn reflows_single_line_breaks_and_keeps_paragraph_breaks() {
+    let font = FontRef::try_from_slice(REGULAR_FONT).expect("regular font");
+    let (_, lines) = raster::layout_quote_lines(
+        &font,
+        "Hello\nworld from\nPDF\n\nSecond paragraph",
+        900.0,
+        900.0,
+    );
+    assert_eq!(lines, vec!["Hello world from PDF", "", "Second paragraph"]);
+}

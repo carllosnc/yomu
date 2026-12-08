@@ -58,16 +58,26 @@ pub(crate) fn wrap_and_truncate(
 
 fn wrap_text(font: &FontRef<'_>, size: f32, text: &str, max_width: f32) -> Vec<String> {
     let mut lines = Vec::new();
-    for paragraph in text.lines() {
-        let trimmed = paragraph.trim();
+    let mut current = String::new();
+    let mut need_blank_line = false;
+
+    for raw_line in text.lines() {
+        let trimmed = raw_line.trim();
         if trimmed.is_empty() {
+            if !current.is_empty() {
+                lines.push(std::mem::take(&mut current));
+            }
             if !lines.is_empty() {
-                lines.push(String::new());
+                need_blank_line = true;
             }
             continue;
         }
 
-        let mut current = String::new();
+        if need_blank_line {
+            lines.push(String::new());
+            need_blank_line = false;
+        }
+
         for word in trimmed.split_whitespace() {
             if current.is_empty() {
                 push_word_with_char_fallback(font, size, word, max_width, &mut current, &mut lines);
@@ -88,9 +98,9 @@ fn wrap_text(font: &FontRef<'_>, size: f32, text: &str, max_width: f32) -> Vec<S
                 }
             }
         }
-        if !current.is_empty() {
-            lines.push(current);
-        }
+    }
+    if !current.is_empty() {
+        lines.push(current);
     }
     if lines.is_empty() {
         lines.push(String::new());
