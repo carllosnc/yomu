@@ -1,37 +1,45 @@
 <div align="center">
 
-<img src="assets/logo.png" alt="Desk Rust" width="120" />
+<img src="assets/logo.png" alt="Yomu" width="120" />
 
-# Desk Rust
+# Yomu
 
 <p>
-  <strong>Modular, production-ready Rust (Edition 2024) + GPUI desktop application starter template</strong>
+  <strong>Fast, native GPU-accelerated desktop reader for books, comics, and manga</strong>
 </p>
 
-[![CI](https://github.com/carllosnc/desk_rust/actions/workflows/ci.yml/badge.svg)](https://github.com/carllosnc/desk_rust/actions/workflows/ci.yml)
+[![CI](https://github.com/carllosnc/yomu/actions/workflows/ci.yml/badge.svg)](https://github.com/carllosnc/yomu/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Rust](https://img.shields.io/badge/rust-2024%20edition-orange.svg)](Cargo.toml)
 [![GPUI](https://img.shields.io/badge/GPUI-0.2.2-2fe50b.svg)](Cargo.toml)
 
 </div>
 
-Built to serve as the foundation for native, GPU-accelerated cross-platform desktop applications with zero webviews, strict quality gates, automated CI/CD, and Windows/Linux/macOS release packaging.
+Built in **Rust (Edition 2024)** with **GPUI**, Yomu delivers an instant-startup, zero-webview native reading experience across Windows, Linux, and macOS.
+
+## Features
+
+- **Comics & Manga**: `.cbz` / `.zip`, `.cbr` / `.rar`, `.cb7` / `.7z`, `.cbt` / `.tar`, image folders, and `.pdf`
+- **Books**: `.epub`, `.txt`, and `.md`
+- **Library Management**: Folder-based category scanning, cached cover thumbnails, natural sorting, and persistent reading progress
+- **Native UI**: GPU-accelerated rendering via `gpui`, embedded fonts (`Inter`, `JetBrains Mono`) and SVG icons, dark/light themes, keyboard shortcuts, and localization (`en`, `pt`)
 
 ## Architecture
 
 ```text
-desk_rust/
+yomu/
 ├── Cargo.toml                 # Root workspace manifest & release profiles
 ├── CHANGELOG.md               # Version history (Keep a Changelog)
 ├── RELEASING.md               # Standardized release workflow & SemVer guide
 ├── AGENTS.md                  # Architecture & coding standards for AI agents
-├── assets/                    # Icons (ICO, PNG) and embedded fonts
+├── assets/                    # Logo, icons (ICO, PNG), and embedded fonts
 ├── crates/
-│   ├── desk-core/             # Pure domain logic, errors, and state models (no UI deps)
-│   ├── desk-shared/           # Persistent TOML settings & i18n (en, pt)
-│   └── desk-app/              # Native GPUI desktop application (UI, theme, actions, assets)
+│   ├── yomu-core/             # Pure domain logic, library scanner, format readers, errors
+│   ├── yomu-shared/           # Persistent TOML settings, progress store & i18n (en, pt)
+│   └── yomu-app/              # Native GPUI desktop application (UI, theme, actions, assets)
 ├── scripts/
-│   ├── generate-icon.ps1      # Procedural icon generator (icon.png & icon.ico)
+│   ├── check.ps1              # Workspace quality, test, file-size, and boundary checks
+│   ├── generate-icon.ps1      # Icon generator (icon.png & icon.ico)
 │   ├── package.ps1            # Windows portable .zip bundler + SHA256
 │   ├── build-installer.ps1    # Windows Inno Setup .exe builder + SHA256
 │   └── installer.iss          # Inno Setup configuration
@@ -52,7 +60,7 @@ desk_rust/
 
 ```bash
 # Run the desktop application
-cargo run -p desk-app
+cargo run -p yomu-app
 
 # Run all workspace tests
 cargo test --workspace
@@ -60,6 +68,12 @@ cargo test --workspace
 # Check formatting & strict Clippy lints
 cargo fmt --all -- --check
 cargo clippy --workspace --all-targets -- -D warnings
+```
+
+On Windows, you can also run all quality, test, file-size, and boundary checks in one command:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File ./scripts/check.ps1
 ```
 
 ### Packaging (Windows)
