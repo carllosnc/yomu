@@ -1,9 +1,8 @@
 //! Reusable floating context menu component for selection actions (Copy, Generate Quote Image, etc.).
 
 use gpui::{
-    App, ClickEvent, ElementId, FontWeight, InteractiveElement, IntoElement, MouseButton,
-    ParentElement, Pixels, Point, Render, SharedString, StatefulInteractiveElement, Styled, Window,
-    div, px,
+    App, ClickEvent, FontWeight, InteractiveElement, IntoElement, MouseButton, ParentElement,
+    Pixels, Point, SharedString, Size, StatefulInteractiveElement, Styled, Window, div, px,
 };
 
 use crate::theme;
@@ -29,6 +28,7 @@ pub struct ContextMenuState {
 /// Renders a floating context menu with a full-window transparent backdrop and an absolutely positioned card.
 pub fn context_menu<FCopy, FQuote, FDismiss>(
     position: Point<Pixels>,
+    viewport_size: Size<Pixels>,
     copy_label: &str,
     quote_label: &str,
     on_copy: FCopy,
@@ -38,30 +38,75 @@ pub fn context_menu<FCopy, FQuote, FDismiss>(
 where
     FCopy: Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     FQuote: Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-    FDismiss: Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    FDismiss: Fn(&mut Window, &mut App) + 'static,
 {
+    // Estimated menu dimensions for clamping
+    let menu_width = px(220.0);
+    let menu_height = px(96.0); // approx 2 items * ~40px + padding
+
+    let x = if position.x + menu_width > viewport_size.width {
+        if viewport_size.width > menu_width {
+            viewport_size.width - menu_width
+        } else {
+            px(0.0)
+        }
+    } else {
+        position.x
+    };
+
+    let y = if position.y + menu_height > viewport_size.height {
+        if viewport_size.height > menu_height {
+            viewport_size.height - menu_height
+        } else {
+            px(0.0)
+        }
+    } else {
+        position.y
+    };
+
+    let on_dismiss_left = {
+        let on_dismiss = std::rc::Rc::new(on_dismiss);
+        let on_dismiss_clone = on_dismiss.clone();
+        move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
+            cx.stop_propagation();
+            on_dismiss_clone(window, cx);
+        }
+    };
+
+    let on_dismiss_right = {
+        let on_dismiss = on_dismiss.clone();
+        move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
+            cx.stop_propagation();
+            on_dismiss(window, cx);
+        }
+    };
+
     // Full-window transparent backdrop capturing clicks to dismiss.
     div()
+        .id("context-menu-backdrop")
         .absolute()
         .top_0()
         .left_0()
         .right_0()
         .bottom_0()
-        .bg(gpui::rgba(0x00000066)) // Semi-transparent overlay
-        .flex()
-        .items_start()
-        .justify_start()
-        .on_mouse_down(MouseButton::Left, |_, _, _| {
-            // Allow backdrop click to dismiss (handled via on_dismiss on outer wrapper or backdrop)
+        .bg(gpui::transparent_black())
+        .occlude()
+        .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+            cx.stop_propagation();
+            on_dismiss_left(&ClickEvent::default(), window, cx);
         })
-        .on_click(on_dismiss)
+        .on_mouse_down(MouseButton::Right, move |_, window, cx| {
+            cx.stop_propagation();
+            on_dismiss_right(&ClickEvent::default(), window, cx);
+        })
         .child(
             // Menu container card absolutely positioned near position
             div()
+                .id("context-menu-card")
                 .absolute()
-                .left(position.x)
-                .top(position.y)
-                .w(px(220.0))
+                .left(x)
+                .top(y)
+                .w(menu_width)
                 .bg(theme::surface_low())
                 .border_1()
                 .border_color(theme::border_subtle())
@@ -70,9 +115,9 @@ where
                 .flex()
                 .flex_col()
                 .p_1()
-                .on_click(|event, _, _| {
-                    // Prevent click inside menu from bubbling up to backdrop dismiss
-                    event.stop_propagation();
+                .occlude()
+                .on_any_mouse_down(|_, _, cx| {
+                    cx.stop_propagation();
                 })
                 .child(context_menu_item(
                     "context-menu-copy",
