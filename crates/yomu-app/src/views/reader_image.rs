@@ -149,16 +149,7 @@ impl ImageReaderView {
             return;
         }
         let next = (self.current_page + 1).min(self.total_pages - 1);
-        if next != self.current_page {
-            self.current_page = next;
-            self.pdf_selection.clear();
-            self.reset_scroll();
-            self.anims.slide = Some(SlideAnim::new(1.0));
-            self.ensure_anim_loop(cx);
-            self.prefetch_around_current(cx);
-            self.emit_progress(cx);
-            cx.notify();
-        }
+        self.jump_to_page(next, cx);
     }
 
     /// Moves backward one page.
@@ -167,11 +158,25 @@ impl ImageReaderView {
             return;
         }
         let prev = self.current_page.saturating_sub(1);
-        if prev != self.current_page {
-            self.current_page = prev;
+        self.jump_to_page(prev, cx);
+    }
+
+    /// Jumps to the 0-based `target` page if valid and different from `current_page`.
+    pub(super) fn jump_to_page(&mut self, target: usize, cx: &mut Context<Self>) {
+        if self.total_pages == 0 {
+            return;
+        }
+        let target = target.min(self.total_pages - 1);
+        if target != self.current_page {
+            let dir = if target > self.current_page {
+                1.0
+            } else {
+                -1.0
+            };
+            self.current_page = target;
             self.pdf_selection.clear();
             self.reset_scroll();
-            self.anims.slide = Some(SlideAnim::new(-1.0));
+            self.anims.slide = Some(SlideAnim::new(dir));
             self.ensure_anim_loop(cx);
             self.prefetch_around_current(cx);
             self.emit_progress(cx);
@@ -340,17 +345,15 @@ impl ImageReaderView {
         let current = self.current_page;
 
         let need_text = source.is_pdf() && !self.pdf_selection.has_text(index);
+        let need_links = source.is_pdf() && !self.pdf_selection.has_links(index);
         let pdf_theme = self.pdf_theme;
         cx.spawn(async move |this, cx| {
-            let (decoded, text_page) = executor
+            let (decoded, text_page, links) = executor
                 .spawn(async move {
                     let img = source.decode_page(index, pdf_theme);
-                    let txt = if need_text {
-                        source.extract_text(index)
-                    } else {
-                        None
-                    };
-                    (img, txt)
+                    let txt = need_text.then(|| source.extract_text(index)).flatten();
+                    let links = need_links.then(|| source.extract_links(index)).flatten();
+                    (img, txt, links)
                 })
                 .await;
 
@@ -358,6 +361,9 @@ impl ImageReaderView {
                 view.in_flight.remove(&index);
                 if let Some(txt) = text_page {
                     view.pdf_selection.insert_text(index, txt);
+                }
+                if let Some(links) = links {
+                    view.pdf_selection.insert_links(index, links);
                 }
                 if view.pdf_theme == pdf_theme
                     && let Some(render_img) = decoded

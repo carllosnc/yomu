@@ -8,8 +8,8 @@ use gpui::{IntoElement, ParentElement, RenderImage, ScrollHandle, Styled, Task, 
 use image::{Frame, RgbaImage};
 use smallvec::smallvec;
 use yomu_core::{
-    ImageArchiveReader, MediaFormat, PageLayout, PdfReader, PdfTextPage, ReadingDirection, Result,
-    ZoomMode,
+    ImageArchiveReader, MediaFormat, PageLayout, PdfLink, PdfReader, PdfTextPage, ReadingDirection,
+    Result, ZoomMode,
 };
 use yomu_shared::{ReaderTheme, ReadingPosition, ReadingProgress};
 
@@ -240,6 +240,13 @@ impl PageSource {
         match self {
             Self::Archive(_) => None,
             Self::Pdf(reader) => reader.extract_text(index).ok().map(Arc::new),
+        }
+    }
+
+    pub(super) fn extract_links(&self, index: usize) -> Option<Vec<PdfLink>> {
+        match self {
+            Self::Archive(_) => None,
+            Self::Pdf(reader) => reader.extract_links(index).ok(),
         }
     }
 
