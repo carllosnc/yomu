@@ -44,41 +44,40 @@ where
     let menu_width = px(220.0);
     let menu_height = px(96.0); // approx 2 items * ~40px + padding
 
-    let x = if position.x + menu_width > viewport_size.width {
+    let clamped_x = position.x.max(px(0.0));
+    let x = if clamped_x + menu_width > viewport_size.width {
         if viewport_size.width > menu_width {
             viewport_size.width - menu_width
         } else {
             px(0.0)
         }
     } else {
-        position.x
+        clamped_x
     };
 
-    let y = if position.y + menu_height > viewport_size.height {
+    let clamped_y = position.y.max(px(0.0));
+    let y = if clamped_y + menu_height > viewport_size.height {
         if viewport_size.height > menu_height {
             viewport_size.height - menu_height
         } else {
             px(0.0)
         }
     } else {
-        position.y
+        clamped_y
     };
 
-    let on_dismiss_left = {
-        let on_dismiss = std::rc::Rc::new(on_dismiss);
-        let on_dismiss_clone = on_dismiss.clone();
-        move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
-            cx.stop_propagation();
-            on_dismiss_clone(window, cx);
-        }
+    let on_dismiss = std::rc::Rc::new(on_dismiss);
+    let on_dismiss_left_rc = on_dismiss.clone();
+    let on_dismiss_right_rc = on_dismiss.clone();
+
+    let on_dismiss_left = move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
+        cx.stop_propagation();
+        on_dismiss_left_rc(window, cx);
     };
 
-    let on_dismiss_right = {
-        let on_dismiss = on_dismiss.clone();
-        move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
-            cx.stop_propagation();
-            on_dismiss(window, cx);
-        }
+    let on_dismiss_right = move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
+        cx.stop_propagation();
+        on_dismiss_right_rc(window, cx);
     };
 
     // Full-window transparent backdrop capturing clicks to dismiss.
@@ -132,11 +131,7 @@ where
         )
 }
 
-fn context_menu_item<F>(
-    id: &'static str,
-    label: &str,
-    on_click: F,
-) -> impl IntoElement
+fn context_menu_item<F>(id: &'static str, label: &str, on_click: F) -> impl IntoElement
 where
     F: Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 {
