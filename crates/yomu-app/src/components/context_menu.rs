@@ -118,11 +118,7 @@ where
                 .on_any_mouse_down(|_, _, cx| {
                     cx.stop_propagation();
                 })
-                .child(context_menu_item(
-                    "context-menu-copy",
-                    copy_label,
-                    on_copy,
-                ))
+                .child(context_menu_item("context-menu-copy", copy_label, on_copy))
                 .child(context_menu_item(
                     "context-menu-quote",
                     quote_label,
