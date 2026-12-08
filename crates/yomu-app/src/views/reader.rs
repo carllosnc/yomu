@@ -147,10 +147,11 @@ impl ReaderView {
         }
     }
 
-    /// Copies selected PDF text to clipboard (image/PDF mode).
+    /// Copies selected text to clipboard (image/PDF or text reader mode).
     pub fn copy_selection(&mut self, cx: &mut Context<Self>) {
-        if let ActiveEngine::Image(e) = &self.engine {
-            e.update(cx, |v, cx| v.copy_selection(cx));
+        match &self.engine {
+            ActiveEngine::Image(e) => e.update(cx, |v, cx| v.copy_selection(cx)),
+            ActiveEngine::Text(e) => e.update(cx, |v, cx| v.copy_selection(cx)),
         }
     }
 

@@ -7,6 +7,7 @@ pub mod reader;
 pub mod reader_image;
 mod reader_image_hud;
 pub mod reader_text;
+mod reader_text_selection;
 
 pub use library::{AddRootEvent, LibraryView, OpenItemEvent};
 pub use reader::{ProgressSavedEvent, ReaderView};

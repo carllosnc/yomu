@@ -5,16 +5,17 @@ use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use gpui::{
-    Context, EventEmitter, FontWeight, InteractiveElement, IntoElement, ParentElement, Render,
-    SharedString, StatefulInteractiveElement, Styled, Window, div, px,
+    ClipboardItem, Context, EventEmitter, FontWeight, InteractiveElement, IntoElement, MouseButton,
+    ParentElement, Render, SharedString, StatefulInteractiveElement, Styled, Window, div, px,
 };
-use yomu_core::{Chapter, LibraryItem, TextBlock, TextBookReader, TocEntry};
+use yomu_core::{Chapter, LibraryItem, TextBookReader, TocEntry};
 use yomu_shared::{AppSettings, ReaderTheme, ReadingPosition, ReadingProgress, Strings};
 
 use crate::assets::{ICON_ARROW_LEFT, ICON_ARROW_RIGHT, ICON_BOOK, ICON_MINUS, ICON_PLUS, icon};
 use crate::components::{hud_icon_btn, hud_pill_btn};
 use crate::theme::{self, ReaderColors};
 use crate::views::reader_image::ReaderBackEvent;
+use crate::views::reader_text_selection::TextSelectionState;
 
 /// Emitted when text reading progress changes.
 #[derive(Debug, Clone)]
@@ -49,6 +50,7 @@ pub struct TextReaderView {
     reader_theme: ReaderTheme,
     error: Option<String>,
     strings: Strings,
+    selection: TextSelectionState,
 }
 
 impl EventEmitter<TextProgressEvent> for TextReaderView {}
@@ -87,6 +89,7 @@ impl TextReaderView {
             reader_theme: settings.reader_theme,
             error: None,
             strings,
+            selection: TextSelectionState::default(),
         };
 
         let path: PathBuf = item.path;
@@ -157,6 +160,18 @@ impl TextReaderView {
         cx.notify();
     }
 
+    /// Returns the currently selected text, if any.
+    pub fn selected_text(&self) -> Option<String> {
+        self.selection.selected_text()
+    }
+
+    /// Copies currently selected text (if any) to the OS clipboard.
+    pub fn copy_selection(&mut self, cx: &mut Context<Self>) {
+        if let Some(text) = self.selected_text() {
+            cx.write_to_clipboard(ClipboardItem::new_string(text));
+        }
+    }
+
     fn cycle_theme(&mut self, cx: &mut Context<Self>) {
         self.reader_theme = match self.reader_theme {
             ReaderTheme::Dark => ReaderTheme::Sepia,
@@ -175,12 +190,14 @@ impl TextReaderView {
             return;
         };
         self.chapter_index = index;
+        self.selection.clear();
         let executor = cx.background_executor().clone();
         cx.spawn(async move |this, cx| {
             let res = executor.spawn(async move { reader.chapter(index) }).await;
             let _ = this.update(cx, |view, cx| {
                 match res {
                     Ok(ch) => {
+                        view.selection.set_blocks(&ch.blocks);
                         view.chapter = Some(ch);
                         view.emit_progress(cx);
                     }
@@ -373,52 +390,10 @@ impl Render for TextReaderView {
                 .child(SharedString::from(err.clone()))
                 .into_any_element()
         } else if let Some(ch) = &self.chapter {
-            let blocks = ch.blocks.iter().map(|block| match block {
-                TextBlock::Heading { level, text } => {
-                    let size = match level {
-                        1 => self.font_size * 1.6,
-                        2 => self.font_size * 1.35,
-                        _ => self.font_size * 1.15,
-                    };
-                    div()
-                        .text_size(px(size))
-                        .font_weight(FontWeight::BOLD)
-                        .text_color(colors.text)
-                        .mt_4()
-                        .mb_2()
-                        .child(SharedString::from(text.clone()))
-                        .into_any_element()
-                }
-                TextBlock::Paragraph(text) => div()
-                    .text_size(px(self.font_size))
-                    .line_height(px(self.font_size * self.line_height))
-                    .text_color(colors.text)
-                    .mb_3()
-                    .child(SharedString::from(text.clone()))
-                    .into_any_element(),
-                TextBlock::Quote(text) => div()
-                    .pl_4()
-                    .border_l_2()
-                    .border_color(colors.quote_border)
-                    .text_size(px(self.font_size))
-                    .line_height(px(self.font_size * self.line_height))
-                    .text_color(colors.muted)
-                    .mb_3()
-                    .child(SharedString::from(text.clone()))
-                    .into_any_element(),
-                TextBlock::ImageRef { alt, href } => div()
-                    .my_2()
-                    .p_3()
-                    .rounded(theme::radius_md())
-                    .bg(colors.surface)
-                    .text_xs()
-                    .text_color(colors.muted)
-                    .child(SharedString::from(if alt.is_empty() {
-                        format!("[Image: {href}]")
-                    } else {
-                        format!("[Image: {alt}]")
-                    }))
-                    .into_any_element(),
+            self.selection.begin_frame_layout();
+            let blocks = ch.blocks.iter().enumerate().map(|(idx, block)| {
+                self.selection
+                    .render_block(idx, block, self.font_size, self.line_height, &colors)
             });
 
             div()
@@ -426,6 +401,37 @@ impl Render for TextReaderView {
                 .flex_1()
                 .h_full()
                 .overflow_y_scroll()
+                .cursor_text()
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|this, ev: &gpui::MouseDownEvent, _, cx| {
+                        if this.selection.handle_mouse_down(ev.position) {
+                            cx.notify();
+                        }
+                    }),
+                )
+                .on_mouse_move(cx.listener(|this, ev: &gpui::MouseMoveEvent, _, cx| {
+                    let left_pressed = ev.pressed_button == Some(MouseButton::Left);
+                    if this.selection.handle_mouse_move(ev.position, left_pressed) {
+                        cx.notify();
+                    }
+                }))
+                .on_mouse_up(
+                    MouseButton::Left,
+                    cx.listener(|this, ev: &gpui::MouseUpEvent, _, cx| {
+                        if this.selection.handle_mouse_up(ev.position) {
+                            cx.notify();
+                        }
+                    }),
+                )
+                .on_mouse_up_out(
+                    MouseButton::Left,
+                    cx.listener(|this, ev: &gpui::MouseUpEvent, _, cx| {
+                        if this.selection.handle_mouse_up(ev.position) {
+                            cx.notify();
+                        }
+                    }),
+                )
                 .flex()
                 .justify_center()
                 .px_8()
