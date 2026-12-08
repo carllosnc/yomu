@@ -480,7 +480,7 @@ impl Render for ImageReaderView {
             .overflow_hidden()
             .flex()
             .flex_col()
-            .bg(theme::bg_reader_surface())
+            .bg(theme::bg_oled_black())
             .child(hud)
             .child(body)
     }
