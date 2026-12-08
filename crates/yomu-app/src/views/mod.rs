@@ -3,6 +3,8 @@
 pub mod library;
 mod page_source;
 mod pdf_overlay;
+pub mod quote_modal;
+mod quote_modal_export;
 pub mod reader;
 pub mod reader_image;
 mod reader_image_hud;
@@ -10,6 +12,8 @@ pub mod reader_text;
 mod reader_text_selection;
 
 pub use library::{AddRootEvent, LibraryView, OpenItemEvent};
+#[allow(unused_imports)]
+pub use quote_modal::{QuoteModal, QuoteModalCloseEvent};
 pub use reader::{ProgressSavedEvent, ReaderView};
 pub use reader_image::{PdfThemeEvent, ReaderBackEvent};
 pub use reader_text::ReaderPrefsEvent;

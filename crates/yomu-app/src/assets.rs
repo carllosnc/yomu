@@ -64,6 +64,11 @@ pub fn register_fonts(cx: &mut gpui::App) {
     }
 }
 
+/// Returns embedded `(regular, bold)` Inter font bytes for quote card rendering.
+pub fn quote_fonts() -> (&'static [u8], &'static [u8]) {
+    (INTER_REGULAR, INTER_BOLD)
+}
+
 /// Helper to render an embedded SVG icon with explicit size and color.
 pub fn icon(path: &'static str, size_px: f32, color: Hsla) -> Svg {
     svg()
