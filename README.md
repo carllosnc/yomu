@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="assets/logo.png" alt="Yomu" width="120" />
+<img src="assets/logo.png" alt="Yomu" width="85" height="85" />
 
 # Yomu
 
