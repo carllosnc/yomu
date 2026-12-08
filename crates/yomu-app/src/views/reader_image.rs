@@ -13,7 +13,7 @@ use gpui::{
     StatefulInteractiveElement, Styled, StyledImage, Window, canvas, div, img, px,
 };
 use yomu_core::{LibraryItem, MediaFormat, PageLayout, ReadingDirection, ZoomMode};
-use yomu_shared::{ReadingPosition, ReadingProgress, Strings};
+use yomu_shared::{AppSettings, ReaderTheme, ReadingPosition, ReadingProgress, Strings};
 
 use crate::theme;
 use crate::views::page_source::{
@@ -37,11 +37,16 @@ pub struct ImageProgressEvent {
 #[derive(Debug, Clone, Copy)]
 pub struct ReaderBackEvent;
 
+/// Emitted when the user changes the PDF reading color theme.
+#[derive(Debug, Clone, Copy)]
+pub struct PdfThemeEvent(pub ReaderTheme);
+
 /// GPUI view for reading image-based comics, manga, and PDFs.
 pub struct ImageReaderView {
     item_key: String,
     pub(super) title: String,
-    is_pdf: bool,
+    pub(super) is_pdf: bool,
+    pub(super) pdf_theme: ReaderTheme,
     source: Option<PageSource>,
     pub(super) current_page: usize,
     pub(super) total_pages: usize,
@@ -51,8 +56,8 @@ pub struct ImageReaderView {
     anims: ReaderAnims,
     scroll_handle: ScrollHandle,
     viewport_size: Rc<Cell<(f32, f32)>>,
-    pages_cache: HashMap<usize, Arc<RenderImage>>,
-    in_flight: HashSet<usize>,
+    pub(super) pages_cache: HashMap<usize, Arc<RenderImage>>,
+    pub(super) in_flight: HashSet<usize>,
     pub(super) pdf_selection: PdfSelectionState,
     error: Option<String>,
     pub(super) strings: Strings,
@@ -60,6 +65,7 @@ pub struct ImageReaderView {
 
 impl EventEmitter<ImageProgressEvent> for ImageReaderView {}
 impl EventEmitter<ReaderBackEvent> for ImageReaderView {}
+impl EventEmitter<PdfThemeEvent> for ImageReaderView {}
 
 impl ImageReaderView {
     /// Opens an image archive or folder and restores `initial_progress`.
@@ -67,8 +73,7 @@ impl ImageReaderView {
         item: LibraryItem,
         item_key: String,
         initial_progress: Option<ReadingProgress>,
-        default_direction: ReadingDirection,
-        _default_layout: PageLayout,
+        settings: &AppSettings,
         strings: Strings,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -82,13 +87,14 @@ impl ImageReaderView {
         let direction = initial_progress
             .as_ref()
             .and_then(|p| p.reading_direction)
-            .unwrap_or(default_direction);
+            .unwrap_or(settings.default_reading_direction);
         let layout = PageLayout::SinglePage;
 
         let view = Self {
             item_key,
             title: item.title,
             is_pdf: item.format == MediaFormat::Pdf,
+            pdf_theme: settings.pdf_theme,
             source: None,
             current_page: initial_page,
             total_pages: 0,
@@ -172,23 +178,6 @@ impl ImageReaderView {
             cx.notify();
         }
     }
-
-    /// Cycles reading direction (`LTR` -> `RTL` -> `Vertical`).
-    pub fn toggle_direction(&mut self, cx: &mut Context<Self>) {
-        self.direction = match self.direction {
-            ReadingDirection::Ltr => ReadingDirection::Rtl,
-            ReadingDirection::Rtl => ReadingDirection::Vertical,
-            ReadingDirection::Vertical => ReadingDirection::Ltr,
-        };
-        if self.direction == ReadingDirection::Vertical {
-            self.layout = PageLayout::ContinuousScroll;
-        }
-        self.emit_progress(cx);
-        cx.notify();
-    }
-
-    /// Page layout is fixed to single-page for now.
-    pub fn toggle_layout(&mut self, _cx: &mut Context<Self>) {}
 
     /// Increases zoom factor smoothly.
     pub fn zoom_in(&mut self, cx: &mut Context<Self>) {
@@ -316,7 +305,7 @@ impl ImageReaderView {
         }
     }
 
-    fn emit_progress(&self, cx: &mut Context<Self>) {
+    pub(super) fn emit_progress(&self, cx: &mut Context<Self>) {
         cx.emit(ImageProgressEvent {
             key: self.item_key.clone(),
             progress: build_image_progress(
@@ -328,7 +317,7 @@ impl ImageReaderView {
         });
     }
 
-    fn prefetch_around_current(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn prefetch_around_current(&mut self, cx: &mut Context<Self>) {
         if self.total_pages == 0 {
             return;
         }
@@ -351,10 +340,11 @@ impl ImageReaderView {
         let current = self.current_page;
 
         let need_text = source.is_pdf() && !self.pdf_selection.has_text(index);
+        let pdf_theme = self.pdf_theme;
         cx.spawn(async move |this, cx| {
             let (decoded, text_page) = executor
                 .spawn(async move {
-                    let img = source.decode_page(index);
+                    let img = source.decode_page(index, pdf_theme);
                     let txt = if need_text {
                         source.extract_text(index)
                     } else {
@@ -369,7 +359,9 @@ impl ImageReaderView {
                 if let Some(txt) = text_page {
                     view.pdf_selection.insert_text(index, txt);
                 }
-                if let Some(render_img) = decoded {
+                if view.pdf_theme == pdf_theme
+                    && let Some(render_img) = decoded
+                {
                     if view.pages_cache.len() >= MAX_CACHED_PAGES
                         && let Some(farthest) = view
                             .pages_cache

@@ -1,19 +1,63 @@
 //! HUD toolbar rendering for [`ImageReaderView`].
 
-use gpui::{Context, FontWeight, IntoElement, ParentElement, SharedString, Styled, div, px};
+use gpui::{
+    Context, FontWeight, IntoElement, ParentElement, SharedString, Styled, div,
+    prelude::FluentBuilder, px,
+};
+use yomu_core::{PageLayout, ReadingDirection};
+use yomu_shared::ReaderTheme;
 
 use crate::assets::{ICON_ARROW_LEFT, ICON_ARROW_RIGHT, ICON_MINUS, ICON_PLUS};
 use crate::components::{hud_back_btn, hud_icon_btn, hud_pill_btn};
 use crate::theme;
 use crate::views::page_source::zoom_label;
-use crate::views::reader_image::{ImageReaderView, ReaderBackEvent};
+use crate::views::reader_image::{ImageReaderView, PdfThemeEvent, ReaderBackEvent};
 
 impl ImageReaderView {
+    /// Cycles reading direction (`LTR` -> `RTL` -> `Vertical`).
+    pub fn toggle_direction(&mut self, cx: &mut Context<Self>) {
+        self.direction = match self.direction {
+            ReadingDirection::Ltr => ReadingDirection::Rtl,
+            ReadingDirection::Rtl => ReadingDirection::Vertical,
+            ReadingDirection::Vertical => ReadingDirection::Ltr,
+        };
+        if self.direction == ReadingDirection::Vertical {
+            self.layout = PageLayout::ContinuousScroll;
+        }
+        self.emit_progress(cx);
+        cx.notify();
+    }
+
+    /// Page layout is fixed to single-page for now.
+    pub fn toggle_layout(&mut self, _cx: &mut Context<Self>) {}
+
+    /// Cycles the PDF reading theme (`Light` -> `Dark` -> `Sepia`) and re-renders cached pages.
+    pub fn toggle_pdf_theme(&mut self, cx: &mut Context<Self>) {
+        if !self.is_pdf {
+            return;
+        }
+        self.pdf_theme = match self.pdf_theme {
+            ReaderTheme::Light => ReaderTheme::Dark,
+            ReaderTheme::Dark => ReaderTheme::Sepia,
+            ReaderTheme::Sepia => ReaderTheme::Light,
+        };
+        self.pages_cache.clear();
+        self.in_flight.clear();
+        cx.emit(PdfThemeEvent(self.pdf_theme));
+        self.prefetch_around_current(cx);
+        cx.notify();
+    }
+
     pub(super) fn render_hud(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let page_counter = if self.total_pages == 0 {
             "0 / 0".to_string()
         } else {
             format!("{} / {}", self.current_page + 1, self.total_pages)
+        };
+        let theme_label = match self.pdf_theme {
+            ReaderTheme::Light => "LIGHT",
+            ReaderTheme::Dark => "DARK",
+            ReaderTheme::Sepia => "SEPIA",
         };
 
         div()
@@ -67,6 +111,14 @@ impl ImageReaderView {
                         ICON_ARROW_RIGHT,
                         cx.listener(|this, _, _, cx| this.next_page(cx)),
                     ))
+                    .when_some(self.is_pdf.then_some(theme_label), |row, label| {
+                        row.child(hud_pill_btn(
+                            "pdf-theme-btn",
+                            label,
+                            None,
+                            cx.listener(|this, _, _, cx| this.toggle_pdf_theme(cx)),
+                        ))
+                    })
                     .child(hud_icon_btn(
                         "zoom-out-btn",
                         ICON_MINUS,

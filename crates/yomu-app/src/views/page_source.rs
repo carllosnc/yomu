@@ -11,7 +11,7 @@ use yomu_core::{
     ImageArchiveReader, MediaFormat, PageLayout, PdfReader, PdfTextPage, ReadingDirection, Result,
     ZoomMode,
 };
-use yomu_shared::{ReadingPosition, ReadingProgress};
+use yomu_shared::{ReaderTheme, ReadingPosition, ReadingProgress};
 
 use crate::theme;
 
@@ -250,7 +250,11 @@ impl PageSource {
         }
     }
 
-    pub(super) fn decode_page(&self, index: usize) -> Option<Arc<RenderImage>> {
+    pub(super) fn decode_page(
+        &self,
+        index: usize,
+        pdf_theme: ReaderTheme,
+    ) -> Option<Arc<RenderImage>> {
         let mut rgba = match self {
             Self::Archive(reader) => {
                 let bytes = reader.page_bytes(index).ok()?;
@@ -258,13 +262,40 @@ impl PageSource {
             }
             Self::Pdf(reader) => {
                 let page = reader.render_page_rgba(index, 2.0).ok()?;
-                RgbaImage::from_raw(page.width, page.height, page.rgba)?
+                let mut img = RgbaImage::from_raw(page.width, page.height, page.rgba)?;
+                apply_pdf_theme(&mut img, pdf_theme);
+                img
             }
         };
         for px_bytes in rgba.as_chunks_mut::<4>().0 {
             px_bytes.swap(0, 2);
         }
         Some(Arc::new(RenderImage::new(smallvec![Frame::new(rgba)])))
+    }
+}
+
+pub(super) fn apply_pdf_theme(rgba: &mut RgbaImage, theme: ReaderTheme) {
+    match theme {
+        ReaderTheme::Light => {}
+        ReaderTheme::Sepia => {
+            for px_bytes in rgba.as_chunks_mut::<4>().0 {
+                px_bytes[0] = ((u16::from(px_bytes[0]) * 244) / 255) as u8;
+                px_bytes[1] = ((u16::from(px_bytes[1]) * 236) / 255) as u8;
+                px_bytes[2] = ((u16::from(px_bytes[2]) * 216) / 255) as u8;
+            }
+        }
+        ReaderTheme::Dark => {
+            for px_bytes in rgba.as_chunks_mut::<4>().0 {
+                let r = i32::from(px_bytes[0]);
+                let g = i32::from(px_bytes[1]);
+                let b = i32::from(px_bytes[2]);
+                let lum = (r + g + b) / 3;
+                let target_lum = 30 + ((255 - lum) * 200) / 255;
+                px_bytes[0] = (target_lum + (r - lum)).clamp(0, 255) as u8;
+                px_bytes[1] = (target_lum + (g - lum)).clamp(0, 255) as u8;
+                px_bytes[2] = (target_lum + (b - lum)).clamp(0, 255) as u8;
+            }
+        }
     }
 }
 
@@ -303,5 +334,19 @@ mod tests {
         assert!(y0.abs() < 1e-4 && !ydone0);
         let (y1, ydone1) = scroll.value_at(t0 + SCROLL_ANIM_DURATION);
         assert!((y1 - (-72.0)).abs() < 1e-4 && ydone1);
+    }
+
+    #[test]
+    fn apply_pdf_theme_transforms_dark_and_sepia() {
+        let mut img =
+            RgbaImage::from_raw(2, 1, vec![255, 255, 255, 255, 0, 0, 0, 255]).expect("rgba");
+        apply_pdf_theme(&mut img, ReaderTheme::Dark);
+        let raw = img.as_raw();
+        assert_eq!(&raw[0..3], &[30, 30, 30]);
+        assert_eq!(&raw[4..7], &[230, 230, 230]);
+
+        let mut sepia = RgbaImage::from_raw(1, 1, vec![255, 255, 255, 255]).expect("rgba");
+        apply_pdf_theme(&mut sepia, ReaderTheme::Sepia);
+        assert_eq!(&sepia.as_raw()[0..3], &[244, 236, 216]);
     }
 }

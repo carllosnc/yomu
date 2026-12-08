@@ -49,6 +49,8 @@ pub struct AppSettings {
     pub reader_line_height: f32,
     /// Color theme for book reading.
     pub reader_theme: ReaderTheme,
+    /// Color theme for PDF reading.
+    pub pdf_theme: ReaderTheme,
 }
 
 impl Default for AppSettings {
@@ -66,6 +68,7 @@ impl Default for AppSettings {
             reader_font_size: 17.0,
             reader_line_height: 1.65,
             reader_theme: ReaderTheme::Dark,
+            pdf_theme: ReaderTheme::Light,
         }
     }
 }
@@ -181,6 +184,7 @@ mod tests {
             reader_font_size: 20.0,
             reader_line_height: 1.8,
             reader_theme: ReaderTheme::Sepia,
+            pdf_theme: ReaderTheme::Dark,
         };
 
         store.save(&custom).expect("save should succeed");

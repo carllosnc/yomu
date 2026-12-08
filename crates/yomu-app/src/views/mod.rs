@@ -10,7 +10,7 @@ pub mod reader_text;
 
 pub use library::{AddRootEvent, LibraryView, OpenItemEvent};
 pub use reader::{ProgressSavedEvent, ReaderView};
-pub use reader_image::ReaderBackEvent;
+pub use reader_image::{PdfThemeEvent, ReaderBackEvent};
 pub use reader_text::ReaderPrefsEvent;
 
 use std::path::{Path, PathBuf};

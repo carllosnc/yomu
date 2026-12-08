@@ -7,7 +7,9 @@ use gpui::{
 use yomu_core::{LibraryItem, MediaKind};
 use yomu_shared::{AppSettings, ReadingProgress, Strings};
 
-use crate::views::reader_image::{ImageProgressEvent, ImageReaderView, ReaderBackEvent};
+use crate::views::reader_image::{
+    ImageProgressEvent, ImageReaderView, PdfThemeEvent, ReaderBackEvent,
+};
 use crate::views::reader_text::{ReaderPrefsEvent, TextProgressEvent, TextReaderView};
 
 /// Emitted when either image or text reader updates progress.
@@ -32,6 +34,7 @@ pub struct ReaderView {
 impl EventEmitter<ReaderBackEvent> for ReaderView {}
 impl EventEmitter<ProgressSavedEvent> for ReaderView {}
 impl EventEmitter<ReaderPrefsEvent> for ReaderView {}
+impl EventEmitter<PdfThemeEvent> for ReaderView {}
 
 impl ReaderView {
     /// Opens a [`LibraryItem`] with the appropriate reader engine.
@@ -46,15 +49,7 @@ impl ReaderView {
         let engine = match item.kind {
             MediaKind::Comic => {
                 let entity = cx.new(|cx| {
-                    ImageReaderView::new(
-                        item,
-                        item_key,
-                        initial_progress,
-                        settings.default_reading_direction,
-                        settings.default_page_layout,
-                        strings,
-                        cx,
-                    )
+                    ImageReaderView::new(item, item_key, initial_progress, settings, strings, cx)
                 });
                 cx.subscribe(&entity, |_, _, _: &ReaderBackEvent, cx| {
                     cx.emit(ReaderBackEvent);
@@ -65,6 +60,10 @@ impl ReaderView {
                         key: ev.key.clone(),
                         progress: ev.progress.clone(),
                     });
+                })
+                .detach();
+                cx.subscribe(&entity, |_, _, ev: &PdfThemeEvent, cx| {
+                    cx.emit(*ev);
                 })
                 .detach();
                 ActiveEngine::Image(entity)

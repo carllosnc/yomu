@@ -27,7 +27,7 @@ use crate::actions::{
 use crate::assets::{UI_FONT_FAMILY, YomuAssets};
 use crate::cover_cache::CoverCache;
 use crate::views::{
-    AddRootEvent, LibraryView, OpenItemEvent, ProgressSavedEvent, ReaderBackEvent,
+    AddRootEvent, LibraryView, OpenItemEvent, PdfThemeEvent, ProgressSavedEvent, ReaderBackEvent,
     ReaderPrefsEvent, ReaderView,
 };
 
@@ -140,6 +140,12 @@ impl YomuApp {
         cx.subscribe(&reader, |this, _, ev: &ReaderPrefsEvent, cx| {
             this.settings.reader_font_size = ev.font_size;
             this.settings.reader_theme = ev.reader_theme;
+            this.schedule_settings_save(cx);
+        })
+        .detach();
+
+        cx.subscribe(&reader, |this, _, ev: &PdfThemeEvent, cx| {
+            this.settings.pdf_theme = ev.0;
             this.schedule_settings_save(cx);
         })
         .detach();
