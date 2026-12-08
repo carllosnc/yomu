@@ -5,17 +5,16 @@ use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use gpui::{
-    ClipboardItem, Context, EventEmitter, FontWeight, InteractiveElement, IntoElement, MouseButton,
+    ClipboardItem, Context, EventEmitter, InteractiveElement, IntoElement, MouseButton,
     ParentElement, Render, SharedString, StatefulInteractiveElement, Styled, Window, div, px,
 };
 use yomu_core::{Chapter, LibraryItem, TextBookReader, TocEntry};
 use yomu_shared::{AppSettings, ReaderTheme, ReadingPosition, ReadingProgress, Strings};
 
-use crate::assets::{ICON_ARROW_LEFT, ICON_ARROW_RIGHT, ICON_BOOK, ICON_MINUS, ICON_PLUS, icon};
-use crate::components::{hud_icon_btn, hud_pill_btn};
-use crate::theme::{self, ReaderColors};
+use crate::theme::ReaderColors;
 use crate::views::reader_image::ReaderBackEvent;
 use crate::views::reader_text_selection::TextSelectionState;
+use crate::views::{QuoteOverlayState, render_quote_overlays};
 
 /// Emitted when text reading progress changes.
 #[derive(Debug, Clone)]
@@ -38,19 +37,20 @@ pub struct ReaderPrefsEvent {
 /// GPUI view for reading EPUB, TXT, and Markdown books.
 pub struct TextReaderView {
     item_key: String,
-    title: String,
-    reader: Option<Arc<TextBookReader>>,
-    toc: Vec<TocEntry>,
-    chapter_index: usize,
-    chapter_count: usize,
-    chapter: Option<Chapter>,
-    show_toc: bool,
+    pub(super) title: String,
+    pub(super) reader: Option<Arc<TextBookReader>>,
+    pub(super) toc: Vec<TocEntry>,
+    pub(super) chapter_index: usize,
+    pub(super) chapter_count: usize,
+    pub(super) chapter: Option<Chapter>,
+    pub(super) show_toc: bool,
     font_size: f32,
     line_height: f32,
-    reader_theme: ReaderTheme,
+    pub(super) reader_theme: ReaderTheme,
     error: Option<String>,
-    strings: Strings,
+    pub(super) strings: Strings,
     selection: TextSelectionState,
+    pub(super) quote_overlay: QuoteOverlayState,
 }
 
 impl EventEmitter<TextProgressEvent> for TextReaderView {}
@@ -90,6 +90,7 @@ impl TextReaderView {
             error: None,
             strings,
             selection: TextSelectionState::default(),
+            quote_overlay: QuoteOverlayState::default(),
         };
 
         let path: PathBuf = item.path;
@@ -172,7 +173,7 @@ impl TextReaderView {
         }
     }
 
-    fn cycle_theme(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn cycle_theme(&mut self, cx: &mut Context<Self>) {
         self.reader_theme = match self.reader_theme {
             ReaderTheme::Dark => ReaderTheme::Sepia,
             ReaderTheme::Sepia => ReaderTheme::Light,
@@ -185,12 +186,13 @@ impl TextReaderView {
         cx.notify();
     }
 
-    fn load_chapter(&mut self, index: usize, cx: &mut Context<Self>) {
+    pub(super) fn load_chapter(&mut self, index: usize, cx: &mut Context<Self>) {
         let Some(reader) = self.reader.clone() else {
             return;
         };
         self.chapter_index = index;
         self.selection.clear();
+        self.quote_overlay.context_menu_pos = None;
         let executor = cx.background_executor().clone();
         cx.spawn(async move |this, cx| {
             let res = executor.spawn(async move { reader.chapter(index) }).await;
@@ -234,150 +236,10 @@ impl TextReaderView {
 }
 
 impl Render for TextReaderView {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = ReaderColors::for_theme(self.reader_theme);
-        let theme_label = match self.reader_theme {
-            ReaderTheme::Dark => "DARK",
-            ReaderTheme::Light => "LIGHT",
-            ReaderTheme::Sepia => "SEPIA",
-        };
-        let ch_counter = if self.chapter_count == 0 {
-            "0 / 0".to_string()
-        } else {
-            format!("{} / {}", self.chapter_index + 1, self.chapter_count)
-        };
-
-        let hud = div()
-            .w_full()
-            .h(px(48.0))
-            .px_4()
-            .bg(colors.surface)
-            .border_b_1()
-            .border_color(colors.quote_border)
-            .flex()
-            .items_center()
-            .justify_between()
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_3()
-                    .child(
-                        div()
-                            .id("text-reader-back")
-                            .cursor_pointer()
-                            .px_2p5()
-                            .py_1()
-                            .rounded(theme::radius_md())
-                            .bg(colors.bg)
-                            .flex()
-                            .items_center()
-                            .gap_1p5()
-                            .on_click(cx.listener(|_, _, _, cx| cx.emit(ReaderBackEvent)))
-                            .child(icon(ICON_ARROW_LEFT, 14.0, colors.text))
-                            .child(
-                                div()
-                                    .text_sm()
-                                    .text_color(colors.text)
-                                    .child(self.strings.back_to_library),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .text_sm()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(colors.text)
-                            .truncate()
-                            .child(SharedString::from(self.title.clone())),
-                    ),
-            )
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .child(hud_pill_btn(
-                        "toc-toggle-btn",
-                        self.strings.toc_label,
-                        Some(ICON_BOOK),
-                        cx.listener(|this, _, _, cx| {
-                            this.show_toc = !this.show_toc;
-                            cx.notify();
-                        }),
-                    ))
-                    .child(hud_icon_btn(
-                        "prev-ch-btn",
-                        ICON_ARROW_LEFT,
-                        cx.listener(|this, _, _, cx| this.prev_chapter(cx)),
-                    ))
-                    .child(div().text_xs().text_color(colors.muted).child(ch_counter))
-                    .child(hud_icon_btn(
-                        "next-ch-btn",
-                        ICON_ARROW_RIGHT,
-                        cx.listener(|this, _, _, cx| this.next_chapter(cx)),
-                    ))
-                    .child(hud_icon_btn(
-                        "font-dec-btn",
-                        ICON_MINUS,
-                        cx.listener(|this, _, _, cx| this.zoom_out(cx)),
-                    ))
-                    .child(hud_icon_btn(
-                        "font-inc-btn",
-                        ICON_PLUS,
-                        cx.listener(|this, _, _, cx| this.zoom_in(cx)),
-                    ))
-                    .child(hud_pill_btn(
-                        "reader-theme-btn",
-                        theme_label,
-                        None,
-                        cx.listener(|this, _, _, cx| this.cycle_theme(cx)),
-                    )),
-            );
-
-        let toc_drawer = if self.show_toc {
-            let entries = self.toc.iter().map(|entry| {
-                let idx = entry.chapter_index;
-                let active = idx == self.chapter_index;
-                let label: SharedString = entry.title.clone().into();
-                div()
-                    .id(SharedString::from(format!("toc-{idx}")))
-                    .cursor_pointer()
-                    .px_3()
-                    .py_1p5()
-                    .rounded(theme::radius_md())
-                    .bg(if active {
-                        colors.bg
-                    } else {
-                        gpui::transparent_black()
-                    })
-                    .text_sm()
-                    .text_color(if active { colors.text } else { colors.muted })
-                    .truncate()
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.load_chapter(idx, cx);
-                        this.show_toc = false;
-                    }))
-                    .child(label)
-            });
-
-            Some(
-                div()
-                    .id("toc-drawer")
-                    .w(px(240.0))
-                    .h_full()
-                    .overflow_y_scroll()
-                    .bg(colors.surface)
-                    .border_r_1()
-                    .border_color(colors.quote_border)
-                    .p_3()
-                    .flex()
-                    .flex_col()
-                    .gap_1()
-                    .children(entries),
-            )
-        } else {
-            None
-        };
+        let hud = self.render_hud(&colors, cx);
+        let toc_drawer = self.render_toc_drawer(&colors, cx);
 
         let content = if let Some(err) = &self.error {
             div()
@@ -405,7 +267,19 @@ impl Render for TextReaderView {
                 .on_mouse_down(
                     MouseButton::Left,
                     cx.listener(|this, ev: &gpui::MouseDownEvent, _, cx| {
+                        this.quote_overlay.context_menu_pos = None;
                         if this.selection.handle_mouse_down(ev.position) {
+                            cx.notify();
+                        }
+                    }),
+                )
+                .on_mouse_down(
+                    MouseButton::Right,
+                    cx.listener(|this, ev: &gpui::MouseDownEvent, _, cx| {
+                        if this.quote_overlay.modal.is_none()
+                            && this.selection.selected_text().is_some()
+                        {
+                            this.quote_overlay.context_menu_pos = Some(ev.position);
                             cx.notify();
                         }
                     }),
@@ -457,7 +331,18 @@ impl Render for TextReaderView {
                 .into_any_element()
         };
 
+        let (menu_el, modal_el) = render_quote_overlays(
+            &self.quote_overlay,
+            window.viewport_size(),
+            self.strings,
+            |view: &mut Self| &mut view.quote_overlay,
+            |view, cx| view.copy_selection(cx),
+            |view, cx| view.open_quote_modal(cx),
+            cx,
+        );
+
         div()
+            .relative()
             .size_full()
             .flex()
             .flex_col()
@@ -471,5 +356,63 @@ impl Render for TextReaderView {
                     .children(toc_drawer)
                     .child(content),
             )
+            .children(menu_el)
+            .children(modal_el)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gpui::{AppContext, TestAppContext};
+    use yomu_core::{Language, MediaFormat, MediaKind, QuoteCardStyle};
+
+    #[gpui::test]
+    fn text_reader_opens_and_closes_quote_modal_with_chapter_metadata(cx: &mut TestAppContext) {
+        let item = LibraryItem {
+            id: "book.txt".into(),
+            title: "Meditations".into(),
+            path: PathBuf::from("nonexistent-book.txt"),
+            format: MediaFormat::Txt,
+            kind: MediaKind::Book,
+        };
+        let settings = AppSettings {
+            reader_theme: ReaderTheme::Light,
+            ..AppSettings::default()
+        };
+        let strings = Strings::for_language(Language::En);
+
+        let view = cx.new(|cx| {
+            let mut reader =
+                TextReaderView::new(item, "book.txt".into(), None, &settings, strings, cx);
+            reader.chapter = Some(Chapter {
+                title: "Book IV".into(),
+                blocks: Vec::new(),
+            });
+            reader
+                .selection
+                .set_plain_blocks(vec!["Waste no more time.".into()]);
+            reader.selection.begin_drag(0, 0);
+            reader.selection.update_drag(0, 19);
+            reader.selection.end_drag();
+            reader
+        });
+
+        view.update(cx, |v, cx| v.open_quote_modal(cx));
+        cx.run_until_parked();
+
+        let modal = view
+            .read_with(cx, |v, _| v.quote_overlay.modal.clone())
+            .expect("modal open");
+        modal.read_with(cx, |m, _| {
+            assert_eq!(m.input().book_title, "Meditations");
+            assert_eq!(m.input().location.page, None);
+            assert_eq!(m.input().location.chapter.as_deref(), Some("Book IV"));
+            assert_eq!(m.input().style, QuoteCardStyle::Light);
+            assert_eq!(m.input().quote, "Waste no more time.");
+        });
+
+        modal.update(cx, |m, cx| m.close(cx));
+        view.read_with(cx, |v, _| assert!(v.quote_overlay.modal.is_none()));
     }
 }

@@ -1,7 +1,5 @@
 //! Modal overlay for previewing and exporting quote card images.
 
-#![allow(dead_code)]
-
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -90,6 +88,11 @@ impl QuoteModal {
         cx.emit(QuoteModalCloseEvent);
     }
 
+    #[cfg(test)]
+    pub(super) fn input(&self) -> &QuoteCardInput {
+        &self.input
+    }
+
     fn start_render(&mut self, cx: &mut Context<Self>) {
         self.render_generation = self.render_generation.wrapping_add(1);
         let generation = self.render_generation;
@@ -134,12 +137,12 @@ impl QuoteModal {
     }
 
     fn save_png(&mut self, cx: &mut Context<Self>) {
+        if self.rendering || self.saving {
+            return;
+        }
         let Some(card) = self.card.clone() else {
             return;
         };
-        if self.saving {
-            return;
-        }
 
         self.saving = true;
         self.error = None;
@@ -203,6 +206,9 @@ impl QuoteModal {
     }
 
     fn copy_image(&mut self, cx: &mut Context<Self>) {
+        if self.rendering {
+            return;
+        }
         let Some(card) = self.card.clone() else {
             return;
         };
@@ -253,7 +259,7 @@ impl Render for QuoteModal {
         }
 
         let s = self.strings;
-        let ready = self.card.is_some();
+        let ready = self.card.is_some() && !self.rendering;
         let can_save = ready && !self.saving;
 
         let header = div()
@@ -453,5 +459,27 @@ mod tests {
                 assert!(!view.needs_focus);
             })
             .expect("window readable");
+    }
+
+    #[gpui::test]
+    fn quote_modal_skips_export_while_rendering(cx: &mut TestAppContext) {
+        let strings = Strings::for_language(Language::En);
+        let modal = cx.new(|cx| QuoteModal::new(sample_input(), strings, cx));
+
+        modal.read_with(cx, |view, _| {
+            assert!(view.rendering);
+        });
+
+        modal.update(cx, |view, cx| {
+            view.save_png(cx);
+            assert!(!view.saving);
+            view.copy_image(cx);
+        });
+
+        cx.run_until_parked();
+        modal.read_with(cx, |view, _| {
+            assert!(!view.rendering);
+            assert!(view.card.is_some());
+        });
     }
 }

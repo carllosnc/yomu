@@ -1,7 +1,5 @@
 //! Background image conversion, file naming, and UI helpers for [`super::quote_modal::QuoteModal`].
 
-#![allow(dead_code)]
-
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 

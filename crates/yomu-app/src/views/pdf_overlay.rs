@@ -52,6 +52,11 @@ impl PdfSelectionState {
         self.selected = None;
     }
 
+    #[cfg(test)]
+    pub(super) fn set_selected_for_test(&mut self, page: usize, indices: Vec<usize>) {
+        self.selected = Some((page, indices));
+    }
+
     pub(super) fn selected_text(&self) -> Option<String> {
         let (page, indices) = self.selected.as_ref()?;
         if indices.is_empty() {
@@ -206,8 +211,20 @@ impl PdfSelectionState {
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |view, ev: &gpui::MouseDownEvent, _, cx| {
+                    view.quote_overlay.context_menu_pos = None;
                     view.pdf_selection.handle_mouse_down(page, ev.position);
                     cx.notify();
+                }),
+            )
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(move |view, ev: &gpui::MouseDownEvent, _, cx| {
+                    if view.quote_overlay.modal.is_none()
+                        && view.pdf_selection.selected_text().is_some()
+                    {
+                        view.quote_overlay.context_menu_pos = Some(ev.position);
+                        cx.notify();
+                    }
                 }),
             )
             .on_mouse_move(cx.listener(move |view, ev: &gpui::MouseMoveEvent, _, cx| {

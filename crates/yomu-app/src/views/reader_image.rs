@@ -8,9 +8,9 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use gpui::{
-    ClipboardItem, Context, EventEmitter, InteractiveElement, IntoElement, ObjectFit,
-    ParentElement, Point, Render, RenderImage, ScrollHandle, ScrollWheelEvent, SharedString,
-    StatefulInteractiveElement, Styled, StyledImage, Window, canvas, div, img, px,
+    ClipboardItem, Context, EventEmitter, InteractiveElement, IntoElement, ParentElement, Point,
+    Render, RenderImage, ScrollHandle, ScrollWheelEvent, SharedString, StatefulInteractiveElement,
+    Styled, Window, canvas, div, px,
 };
 use yomu_core::{LibraryItem, MediaFormat, PageLayout, ReadingDirection, ZoomMode};
 use yomu_shared::{AppSettings, ReaderTheme, ReadingPosition, ReadingProgress, Strings};
@@ -18,9 +18,9 @@ use yomu_shared::{AppSettings, ReaderTheme, ReadingPosition, ReadingProgress, St
 use crate::theme;
 use crate::views::page_source::{
     ANIM_TICK_MS, PageSource, ReaderAnims, ScrollAnim, SlideAnim, ZoomAnim, build_image_progress,
-    compute_page_draw_size, loading_page_placeholder,
 };
 use crate::views::pdf_overlay::PdfSelectionState;
+use crate::views::{QuoteOverlayState, render_quote_overlays};
 
 const MAX_CACHED_PAGES: usize = 9;
 
@@ -55,10 +55,11 @@ pub struct ImageReaderView {
     pub(super) zoom: ZoomMode,
     anims: ReaderAnims,
     scroll_handle: ScrollHandle,
-    viewport_size: Rc<Cell<(f32, f32)>>,
+    pub(super) viewport_size: Rc<Cell<(f32, f32)>>,
     pub(super) pages_cache: HashMap<usize, Arc<RenderImage>>,
     pub(super) in_flight: HashSet<usize>,
     pub(super) pdf_selection: PdfSelectionState,
+    pub(super) quote_overlay: QuoteOverlayState,
     error: Option<String>,
     pub(super) strings: Strings,
 }
@@ -107,6 +108,7 @@ impl ImageReaderView {
             pages_cache: HashMap::new(),
             in_flight: HashSet::new(),
             pdf_selection: PdfSelectionState::default(),
+            quote_overlay: QuoteOverlayState::default(),
             error: None,
             strings,
         };
@@ -175,6 +177,7 @@ impl ImageReaderView {
             };
             self.current_page = target;
             self.pdf_selection.clear();
+            self.quote_overlay.context_menu_pos = None;
             self.reset_scroll();
             self.anims.slide = Some(SlideAnim::new(dir));
             self.ensure_anim_loop(cx);
@@ -384,41 +387,10 @@ impl ImageReaderView {
         })
         .detach();
     }
-
-    fn render_page_box(
-        &mut self,
-        index: usize,
-        effective_zoom: ZoomMode,
-        cx: &mut Context<Self>,
-    ) -> (gpui::AnyElement, (f32, f32)) {
-        if let Some(render_img) = self.pages_cache.get(&index).cloned() {
-            let vp = self.viewport_size.get();
-            let (draw_w, draw_h) = compute_page_draw_size(&render_img, vp, effective_zoom);
-            let image_el = img(render_img)
-                .w(px(draw_w))
-                .h(px(draw_h))
-                .object_fit(ObjectFit::Contain);
-            let el = if self.is_pdf {
-                let overlay = self.pdf_selection.render_overlay(index, cx);
-                div()
-                    .relative()
-                    .w(px(draw_w))
-                    .h(px(draw_h))
-                    .child(image_el)
-                    .child(overlay)
-                    .into_any_element()
-            } else {
-                image_el.into_any_element()
-            };
-            (el, (draw_w, draw_h))
-        } else {
-            (loading_page_placeholder(index), (0.0, 0.0))
-        }
-    }
 }
 
 impl Render for ImageReaderView {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let hud = self.render_hud(cx);
 
         let vp = self.viewport_size.get();
@@ -481,7 +453,18 @@ impl Render for ImageReaderView {
             .child(vp_tracker)
             .child(body_inner);
 
+        let (menu_el, modal_el) = render_quote_overlays(
+            &self.quote_overlay,
+            window.viewport_size(),
+            self.strings,
+            |view: &mut Self| &mut view.quote_overlay,
+            |view, cx| view.copy_selection(cx),
+            |view, cx| view.open_quote_modal(cx),
+            cx,
+        );
+
         div()
+            .relative()
             .size_full()
             .overflow_hidden()
             .flex()
@@ -489,5 +472,7 @@ impl Render for ImageReaderView {
             .bg(theme::bg_oled_black())
             .child(hud)
             .child(body)
+            .children(menu_el)
+            .children(modal_el)
     }
 }
