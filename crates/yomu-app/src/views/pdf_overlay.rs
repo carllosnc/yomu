@@ -9,7 +9,7 @@ use gpui::{
     Bounds, Context, InteractiveElement, IntoElement, MouseButton, ParentElement, Pixels, Point,
     SharedString, Styled, canvas, div, px, relative, rgba,
 };
-use yomu_core::PdfTextPage;
+use yomu_core::{PdfLink, PdfLinkTarget, PdfTextPage};
 
 use crate::views::reader_image::ImageReaderView;
 
@@ -20,11 +20,12 @@ struct DragState {
     active: bool,
 }
 
-/// Tracks per-page PDF text boxes, mouse drag state, and active selection.
+/// Tracks per-page PDF text boxes, links, mouse drag state, and active selection.
 #[derive(Default)]
 pub(super) struct PdfSelectionState {
     bounds_by_page: HashMap<usize, Rc<Cell<Option<Bounds<Pixels>>>>>,
     text_cache: HashMap<usize, Arc<PdfTextPage>>,
+    links_cache: HashMap<usize, Vec<PdfLink>>,
     drag: Option<DragState>,
     selected: Option<(usize, Vec<usize>)>,
 }
@@ -36,6 +37,14 @@ impl PdfSelectionState {
 
     pub(super) fn has_text(&self, page: usize) -> bool {
         self.text_cache.contains_key(&page)
+    }
+
+    pub(super) fn insert_links(&mut self, page: usize, links: Vec<PdfLink>) {
+        self.links_cache.insert(page, links);
+    }
+
+    pub(super) fn has_links(&self, page: usize) -> bool {
+        self.links_cache.contains_key(&page)
     }
 
     pub(super) fn clear(&mut self) {
@@ -100,13 +109,34 @@ impl PdfSelectionState {
         true
     }
 
-    pub(super) fn handle_mouse_up(&mut self) {
-        if let Some(drag) = self.drag {
-            self.drag = Some(DragState {
-                active: false,
-                ..drag
-            });
+    pub(super) fn handle_mouse_up(
+        &mut self,
+        page: usize,
+        pos: Point<Pixels>,
+    ) -> Option<PdfLinkTarget> {
+        let drag = self.drag?;
+        self.drag = Some(DragState {
+            active: false,
+            ..drag
+        });
+        if drag.page != page {
+            return None;
         }
+        let end = self.normalize(page, pos)?;
+        let is_click = (end.0 - drag.start.0).abs() < 0.005 && (end.1 - drag.start.1).abs() < 0.005;
+        if !is_click {
+            return None;
+        }
+        let target = self
+            .links_cache
+            .get(&page)?
+            .iter()
+            .find(|l| end.0 >= l.x0 && end.0 <= l.x1 && end.1 >= l.y0 && end.1 <= l.y1)
+            .map(|l| l.target.clone());
+        if target.is_some() {
+            self.selected = None;
+        }
+        target
     }
 
     pub(super) fn render_overlay(
@@ -146,6 +176,28 @@ impl PdfSelectionState {
             Vec::new()
         };
 
+        let link_hotspots: Vec<gpui::AnyElement> = self
+            .links_cache
+            .get(&page)
+            .map(|links| {
+                links
+                    .iter()
+                    .map(|l| {
+                        div()
+                            .absolute()
+                            .left(relative(l.x0))
+                            .top(relative(l.y0))
+                            .w(relative(l.x1 - l.x0))
+                            .h(relative(l.y1 - l.y0))
+                            .rounded(px(2.0))
+                            .cursor_pointer()
+                            .hover(|s| s.bg(rgba(0x3b82f620)))
+                            .into_any_element()
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+
         div()
             .id(SharedString::from(format!("pdf-overlay-{page}")))
             .absolute()
@@ -165,12 +217,18 @@ impl PdfSelectionState {
             }))
             .on_mouse_up(
                 MouseButton::Left,
-                cx.listener(|view, _: &gpui::MouseUpEvent, _, _| {
-                    view.pdf_selection.handle_mouse_up();
+                cx.listener(move |view, ev: &gpui::MouseUpEvent, _, cx| {
+                    if let Some(target) = view.pdf_selection.handle_mouse_up(page, ev.position) {
+                        match target {
+                            PdfLinkTarget::Uri(url) => cx.open_url(&url),
+                            PdfLinkTarget::Page(target_page) => view.jump_to_page(target_page, cx),
+                        }
+                    }
                 }),
             )
             .child(bounds_tracker)
             .children(highlights)
+            .children(link_hotspots)
             .into_any_element()
     }
 }
