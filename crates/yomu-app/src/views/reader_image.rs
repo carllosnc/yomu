@@ -108,7 +108,7 @@ impl ImageReaderView {
             pages_cache: HashMap::new(),
             in_flight: HashSet::new(),
             pdf_selection: PdfSelectionState::default(),
-            quote_overlay: QuoteOverlayState::default(),
+            quote_overlay: QuoteOverlayState::new(cx),
             error: None,
             strings,
         };
@@ -454,8 +454,8 @@ impl Render for ImageReaderView {
             .child(body_inner);
 
         let (menu_el, modal_el) = render_quote_overlays(
-            &self.quote_overlay,
-            window.viewport_size(),
+            &mut self.quote_overlay,
+            window,
             self.strings,
             |view: &mut Self| &mut view.quote_overlay,
             |view, cx| view.copy_selection(cx),
@@ -464,6 +464,7 @@ impl Render for ImageReaderView {
         );
 
         div()
+            .track_focus(&self.quote_overlay.focus_handle)
             .relative()
             .size_full()
             .overflow_hidden()

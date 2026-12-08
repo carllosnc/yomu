@@ -90,6 +90,7 @@ where
         .bottom_0()
         .bg(gpui::transparent_black())
         .occlude()
+        .on_scroll_wheel(|_, _, cx| cx.stop_propagation())
         .on_mouse_down(MouseButton::Left, move |_, window, cx| {
             cx.stop_propagation();
             on_dismiss_left(&ClickEvent::default(), window, cx);

@@ -220,7 +220,10 @@ impl PdfSelectionState {
                 MouseButton::Right,
                 cx.listener(move |view, ev: &gpui::MouseDownEvent, _, cx| {
                     if view.quote_overlay.modal.is_none()
-                        && view.pdf_selection.selected_text().is_some()
+                        && view
+                            .pdf_selection
+                            .selected_text()
+                            .is_some_and(|t| !t.trim().is_empty())
                     {
                         view.quote_overlay.context_menu_pos = Some(ev.position);
                         cx.notify();

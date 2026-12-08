@@ -41,6 +41,7 @@ struct YomuApp {
     library_view: Entity<LibraryView>,
     reader_view: Option<Entity<ReaderView>>,
     focus_handle: FocusHandle,
+    needs_focus: bool,
     _bounds_sub: Subscription,
     save_task: Option<Task<()>>,
     progress_save_task: Option<Task<()>>,
@@ -108,6 +109,7 @@ impl YomuApp {
             library_view,
             reader_view: None,
             focus_handle,
+            needs_focus: false,
             _bounds_sub: bounds_sub,
             save_task: None,
             progress_save_task: None,
@@ -156,6 +158,7 @@ impl YomuApp {
 
     fn close_reader(&mut self, cx: &mut Context<Self>) {
         if self.reader_view.take().is_some() {
+            self.needs_focus = true;
             let progress = self.progress_map.clone();
             self.library_view
                 .update(cx, |lib, cx| lib.set_progress(progress, cx));
@@ -196,6 +199,11 @@ impl YomuApp {
     }
 
     fn on_back(&mut self, _: &BackToLibrary, _: &mut Window, cx: &mut Context<Self>) {
+        if let Some(reader) = &self.reader_view
+            && reader.update(cx, |r, cx| r.dismiss_overlay_if_open(cx))
+        {
+            return;
+        }
         self.close_reader(cx);
     }
 
@@ -285,7 +293,12 @@ impl Focusable for YomuApp {
 }
 
 impl Render for YomuApp {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.needs_focus {
+            self.needs_focus = false;
+            self.focus_handle.focus(window);
+        }
+
         let active_view = if let Some(reader) = &self.reader_view {
             div().size_full().child(reader.clone()).into_any_element()
         } else {
@@ -393,5 +406,87 @@ mod tests {
                 assert!(app.reader_view.is_none());
             })
             .expect("window should be readable");
+    }
+
+    #[gpui::test]
+    fn quote_modal_restores_focus_and_escape_dismisses_context_menu(cx: &mut TestAppContext) {
+        let dir = TempDir::new().expect("tempdir");
+        let settings_store = SettingsStore::at_path(dir.path().join("settings.toml"));
+        let progress_store = ProgressStore::at_path(dir.path().join("progress.toml"));
+        let cover_cache = CoverCache::at_dir(dir.path().join("covers"));
+
+        let window = cx.add_window(|window, cx| {
+            YomuApp::with_stores(settings_store, progress_store, cover_cache, window, cx)
+        });
+        cx.run_until_parked();
+
+        window
+            .update(cx, |app, _, cx| {
+                let ev = OpenItemEvent {
+                    item: yomu_core::LibraryItem {
+                        id: "b.txt".into(),
+                        title: "Book".into(),
+                        path: std::path::PathBuf::from("nonexistent.txt"),
+                        format: yomu_core::MediaFormat::Txt,
+                        kind: yomu_core::MediaKind::Book,
+                    },
+                    root: None,
+                };
+                app.open_reader(&ev, cx);
+            })
+            .expect("open reader");
+        cx.run_until_parked();
+
+        // Dispatching BackToLibrary while context menu is open dismisses only the menu.
+        window
+            .update(cx, |app, window, cx| {
+                let reader = app.reader_view.clone().expect("reader open");
+                let had_focus = reader.read(cx).has_modal_open(cx);
+                assert!(!had_focus);
+                reader.update(cx, |r, cx| {
+                    r.open_test_context_menu_for_test(cx);
+                });
+                app.on_back(&BackToLibrary, window, cx);
+                assert!(app.reader_view.is_some());
+                assert!(!reader.update(cx, |r, cx| r.dismiss_overlay_if_open(cx)));
+            })
+            .expect("dismiss context menu");
+        cx.run_until_parked();
+
+        // Opening and closing QuoteModal restores window focus into the app tree.
+        window
+            .update(cx, |app, window, cx| {
+                let reader = app.reader_view.clone().expect("reader open");
+                reader.update(cx, |r, cx| r.open_test_quote_modal_for_test(cx));
+                assert!(reader.read(cx).has_modal_open(cx));
+                assert!(window.focused(cx).is_some());
+            })
+            .expect("open modal");
+        cx.run_until_parked();
+
+        window
+            .update(cx, |app, window, cx| {
+                let reader = app.reader_view.clone().expect("reader open");
+                assert!(window.focused(cx).is_some());
+                assert!(reader.update(cx, |r, cx| r.dismiss_overlay_if_open(cx)));
+            })
+            .expect("close modal");
+        cx.run_until_parked();
+
+        window
+            .update(cx, |app, window, cx| {
+                assert!(window.focused(cx).is_some());
+                app.on_back(&BackToLibrary, window, cx);
+                assert!(app.reader_view.is_none());
+            })
+            .expect("close reader");
+        cx.run_until_parked();
+
+        window
+            .update(cx, |app, window, cx| {
+                assert!(app.focus_handle.is_focused(window));
+                let _ = cx;
+            })
+            .expect("root focus restored");
     }
 }

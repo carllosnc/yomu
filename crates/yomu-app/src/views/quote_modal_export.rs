@@ -4,14 +4,18 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use gpui::{
-    App, ClickEvent, Context, FontWeight, InteractiveElement, IntoElement, ObjectFit,
-    ParentElement, RenderImage, SharedString, StatefulInteractiveElement, Styled, StyledImage,
-    Window, div, img, prelude::FluentBuilder, px, rgb,
+    App, ClickEvent, Context, Div, FontWeight, InteractiveElement, IntoElement, ObjectFit,
+    ParentElement, Pixels, RenderImage, SharedString, Size, Stateful, StatefulInteractiveElement,
+    Styled, StyledImage, Window, div, img, prelude::FluentBuilder, px, rgb,
 };
 use image::{Frame, RgbaImage};
 use smallvec::smallvec;
 use yomu_core::{QuoteCardImage, QuoteCardStyle};
 
+use crate::actions::{
+    CopySelection, NextPage, PrevPage, ResetZoom, ScrollDown, ScrollUp, ToggleDirection,
+    ToggleLayout, ZoomIn, ZoomOut,
+};
 use crate::theme;
 use crate::views::quote_modal::QuoteModal;
 
@@ -61,10 +65,32 @@ pub(super) fn write_card_png(card: &QuoteCardImage, path: &Path) -> Result<(), S
     std::fs::write(path, png).map_err(|err| format!("failed to write {}: {err}", path.display()))
 }
 
+pub(super) fn preview_box_size(viewport_size: Size<Pixels>) -> (f32, f32) {
+    let avail_h = (f32::from(viewport_size.height) - 220.0).clamp(120.0, 350.0);
+    let avail_w = (f32::from(viewport_size.width) - 72.0).clamp(96.0, 280.0);
+    let h = avail_h.min(avail_w / 0.8);
+    (h * 0.8, h)
+}
+
+pub(super) fn absorb_reader_actions(el: Stateful<Div>) -> Stateful<Div> {
+    el.on_action(|_: &NextPage, _, _| {})
+        .on_action(|_: &PrevPage, _, _| {})
+        .on_action(|_: &ScrollUp, _, _| {})
+        .on_action(|_: &ScrollDown, _, _| {})
+        .on_action(|_: &ToggleDirection, _, _| {})
+        .on_action(|_: &ToggleLayout, _, _| {})
+        .on_action(|_: &ZoomIn, _, _| {})
+        .on_action(|_: &ZoomOut, _, _| {})
+        .on_action(|_: &ResetZoom, _, _| {})
+        .on_action(|_: &CopySelection, _, _| {})
+}
+
 pub(super) fn render_preview_box(
     preview: Option<Arc<RenderImage>>,
     error: Option<&str>,
+    viewport_size: Size<Pixels>,
 ) -> gpui::AnyElement {
+    let (box_w, box_h) = preview_box_size(viewport_size);
     let inner = if let Some(preview) = preview {
         img(preview)
             .w_full()
@@ -95,8 +121,9 @@ pub(super) fn render_preview_box(
     };
 
     div()
-        .w(px(280.0))
-        .h(px(350.0))
+        .w(px(box_w))
+        .h(px(box_h))
+        .flex_shrink_0()
         .rounded(theme::radius_md())
         .overflow_hidden()
         .border_1()
@@ -238,5 +265,16 @@ mod tests {
         assert_eq!(sz.height.0, 1);
         let bytes = render_img.as_bytes(0).expect("frame bytes");
         assert_eq!(bytes, &[30, 20, 10, 255]);
+    }
+
+    #[test]
+    fn preview_box_size_scales_for_small_viewports_and_caps_at_280x350() {
+        assert_eq!(
+            preview_box_size(gpui::size(px(960.0), px(640.0))),
+            (280.0, 350.0)
+        );
+        let (w, h) = preview_box_size(gpui::size(px(480.0), px(360.0)));
+        assert_eq!((w, h), (112.0, 140.0));
+        assert!((w / h - 0.8).abs() < 1e-4);
     }
 }

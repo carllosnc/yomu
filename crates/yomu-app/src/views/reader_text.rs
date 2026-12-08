@@ -90,7 +90,7 @@ impl TextReaderView {
             error: None,
             strings,
             selection: TextSelectionState::default(),
-            quote_overlay: QuoteOverlayState::default(),
+            quote_overlay: QuoteOverlayState::new(cx),
         };
 
         let path: PathBuf = item.path;
@@ -277,7 +277,10 @@ impl Render for TextReaderView {
                     MouseButton::Right,
                     cx.listener(|this, ev: &gpui::MouseDownEvent, _, cx| {
                         if this.quote_overlay.modal.is_none()
-                            && this.selection.selected_text().is_some()
+                            && this
+                                .selection
+                                .selected_text()
+                                .is_some_and(|t| !t.trim().is_empty())
                         {
                             this.quote_overlay.context_menu_pos = Some(ev.position);
                             cx.notify();
@@ -332,8 +335,8 @@ impl Render for TextReaderView {
         };
 
         let (menu_el, modal_el) = render_quote_overlays(
-            &self.quote_overlay,
-            window.viewport_size(),
+            &mut self.quote_overlay,
+            window,
             self.strings,
             |view: &mut Self| &mut view.quote_overlay,
             |view, cx| view.copy_selection(cx),
@@ -342,6 +345,7 @@ impl Render for TextReaderView {
         );
 
         div()
+            .track_focus(&self.quote_overlay.focus_handle)
             .relative()
             .size_full()
             .flex()
@@ -413,6 +417,35 @@ mod tests {
         });
 
         modal.update(cx, |m, cx| m.close(cx));
+        view.read_with(cx, |v, _| {
+            assert!(v.quote_overlay.modal.is_none());
+            assert!(v.quote_overlay.needs_focus);
+        });
+    }
+
+    #[gpui::test]
+    fn text_reader_ignores_whitespace_only_selection_for_quote_modal(cx: &mut TestAppContext) {
+        let item = LibraryItem {
+            id: "ws.txt".into(),
+            title: "Whitespace".into(),
+            path: PathBuf::from("nonexistent-ws.txt"),
+            format: MediaFormat::Txt,
+            kind: MediaKind::Book,
+        };
+        let settings = AppSettings::default();
+        let strings = Strings::for_language(Language::En);
+
+        let view = cx.new(|cx| {
+            let mut reader =
+                TextReaderView::new(item, "ws.txt".into(), None, &settings, strings, cx);
+            reader.selection.set_plain_blocks(vec!["   \t  ".into()]);
+            reader.selection.begin_drag(0, 0);
+            reader.selection.update_drag(0, 6);
+            reader.selection.end_drag();
+            reader
+        });
+
+        view.update(cx, |v, cx| v.open_quote_modal(cx));
         view.read_with(cx, |v, _| assert!(v.quote_overlay.modal.is_none()));
     }
 }

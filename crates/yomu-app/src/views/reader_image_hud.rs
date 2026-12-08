@@ -1,4 +1,4 @@
-//! HUD toolbar rendering for [`ImageReaderView`].
+//! HUD toolbar, page box rendering, and quote modal launcher for [`ImageReaderView`].
 
 use gpui::{
     Context, FontWeight, IntoElement, ObjectFit, ParentElement, SharedString, Styled, StyledImage,
@@ -50,7 +50,11 @@ impl ImageReaderView {
     }
 
     pub(super) fn open_quote_modal(&mut self, cx: &mut Context<Self>) {
-        let Some(quote) = self.pdf_selection.selected_text() else {
+        let Some(quote) = self
+            .pdf_selection
+            .selected_text()
+            .filter(|t| !t.trim().is_empty())
+        else {
             return;
         };
         let input = QuoteCardInput {
@@ -68,7 +72,7 @@ impl ImageReaderView {
         let modal = spawn_quote_modal(
             input,
             self.strings,
-            |view: &mut Self| view.quote_overlay.modal = None,
+            |view: &mut Self| &mut view.quote_overlay,
             cx,
         );
         self.quote_overlay.modal = Some(modal);
@@ -267,6 +271,44 @@ mod tests {
         });
 
         modal.update(cx, |m, cx| m.close(cx));
+        view.read_with(cx, |v, _| {
+            assert!(v.quote_overlay.modal.is_none());
+            assert!(v.quote_overlay.needs_focus);
+        });
+    }
+
+    #[gpui::test]
+    fn pdf_reader_ignores_whitespace_only_selection_for_quote_modal(cx: &mut TestAppContext) {
+        let item = LibraryItem {
+            id: "ws.pdf".into(),
+            title: "Blank".into(),
+            path: std::path::PathBuf::from("nonexistent-ws.pdf"),
+            format: MediaFormat::Pdf,
+            kind: MediaKind::Comic,
+        };
+        let settings = AppSettings::default();
+        let strings = Strings::for_language(Language::En);
+
+        let view = cx.new(|cx| {
+            let mut reader =
+                ImageReaderView::new(item, "ws.pdf".into(), None, &settings, strings, cx);
+            reader.pdf_selection.insert_text(
+                0,
+                Arc::new(PdfTextPage {
+                    glyphs: vec![PdfGlyphBox {
+                        text: "   ".into(),
+                        x: 0.1,
+                        y: 0.1,
+                        width: 0.1,
+                        height: 0.05,
+                    }],
+                }),
+            );
+            reader.pdf_selection.set_selected_for_test(0, vec![0]);
+            reader
+        });
+
+        view.update(cx, |v, cx| v.open_quote_modal(cx));
         view.read_with(cx, |v, _| assert!(v.quote_overlay.modal.is_none()));
     }
 }

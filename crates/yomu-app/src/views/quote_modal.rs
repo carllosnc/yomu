@@ -6,7 +6,7 @@ use std::time::Duration;
 use gpui::{
     App, ClipboardItem, Context, EventEmitter, FocusHandle, Focusable, FontWeight,
     InteractiveElement, IntoElement, KeyDownEvent, MouseButton, ParentElement, Render, RenderImage,
-    Styled, Task, Window, div, px, rgba,
+    StatefulInteractiveElement, Styled, Task, Window, div, px, rgba,
 };
 use tracing::warn;
 use yomu_core::{QuoteCardImage, QuoteCardInput, QuoteCardStyle, render_quote_card};
@@ -16,8 +16,8 @@ use crate::actions::BackToLibrary;
 use crate::assets::quote_fonts;
 use crate::theme;
 use crate::views::quote_modal_export::{
-    card_to_render_image, default_export_dir, modal_btn, render_preview_box, render_status,
-    style_pill, suggested_png_filename, write_card_png,
+    absorb_reader_actions, card_to_render_image, default_export_dir, modal_btn, render_preview_box,
+    render_status, style_pill, suggested_png_filename, write_card_png,
 };
 
 const SAVED_NOTICE_DURATION: Duration = Duration::from_secs(3);
@@ -339,6 +339,8 @@ impl Render for QuoteModal {
             .id("quote-modal-card")
             .w(px(460.0))
             .max_w_full()
+            .max_h_full()
+            .overflow_y_scroll()
             .p_5()
             .rounded(theme::radius_lg())
             .bg(theme::surface_low())
@@ -356,35 +358,38 @@ impl Render for QuoteModal {
             .child(render_preview_box(
                 self.preview.clone(),
                 self.error.as_deref(),
+                window.viewport_size(),
             ))
             .child(footer);
 
-        div()
-            .id("quote-modal-backdrop")
-            .track_focus(&self.focus_handle)
-            .absolute()
-            .inset_0()
-            .bg(rgba(0x000000b8))
-            .occlude()
-            .flex()
-            .items_center()
-            .justify_center()
-            .p_4()
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(|this, _, _, cx| {
-                    cx.stop_propagation();
-                    this.close(cx);
-                }),
-            )
-            .on_action(cx.listener(|this, _: &BackToLibrary, _, cx| this.close(cx)))
-            .on_key_down(cx.listener(|this, ev: &KeyDownEvent, _, cx| {
-                if ev.keystroke.key == "escape" {
-                    cx.stop_propagation();
-                    this.close(cx);
-                }
-            }))
-            .child(card)
+        absorb_reader_actions(
+            div()
+                .id("quote-modal-backdrop")
+                .track_focus(&self.focus_handle)
+                .absolute()
+                .inset_0()
+                .bg(rgba(0x000000b8))
+                .occlude()
+                .flex()
+                .items_center()
+                .justify_center()
+                .p_4()
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|this, _, _, cx| {
+                        cx.stop_propagation();
+                        this.close(cx);
+                    }),
+                )
+                .on_action(cx.listener(|this, _: &BackToLibrary, _, cx| this.close(cx)))
+                .on_key_down(cx.listener(|this, ev: &KeyDownEvent, _, cx| {
+                    if ev.keystroke.key == "escape" {
+                        cx.stop_propagation();
+                        this.close(cx);
+                    }
+                }))
+                .child(card),
+        )
     }
 }
 

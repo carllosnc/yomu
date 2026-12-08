@@ -16,7 +16,7 @@ use crate::views::{quote_style_for_theme, spawn_quote_modal};
 
 impl TextReaderView {
     pub(super) fn open_quote_modal(&mut self, cx: &mut Context<Self>) {
-        let Some(quote) = self.selected_text() else {
+        let Some(quote) = self.selected_text().filter(|t| !t.trim().is_empty()) else {
             return;
         };
         let input = QuoteCardInput {
@@ -37,7 +37,7 @@ impl TextReaderView {
         let modal = spawn_quote_modal(
             input,
             self.strings,
-            |view: &mut Self| view.quote_overlay.modal = None,
+            |view: &mut Self| &mut view.quote_overlay,
             cx,
         );
         self.quote_overlay.modal = Some(modal);

@@ -130,7 +130,7 @@ impl TextSelectionState {
         (lo < hi).then_some(lo..hi)
     }
 
-    #[allow(dead_code)]
+    #[cfg(test)]
     pub(super) fn is_block_selected(&self, idx: usize) -> bool {
         self.block_highlight_range(idx).is_some()
     }
