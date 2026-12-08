@@ -263,7 +263,7 @@ impl PageSource {
             Self::Pdf(reader) => {
                 let page = reader.render_page_rgba(index, 2.0).ok()?;
                 let mut img = RgbaImage::from_raw(page.width, page.height, page.rgba)?;
-                apply_pdf_theme(&mut img, pdf_theme);
+                apply_pdf_theme(&mut img, pdf_theme, &page.image_rects);
                 img
             }
         };
@@ -274,26 +274,57 @@ impl PageSource {
     }
 }
 
-pub(super) fn apply_pdf_theme(rgba: &mut RgbaImage, theme: ReaderTheme) {
-    match theme {
-        ReaderTheme::Light => {}
-        ReaderTheme::Sepia => {
-            for px_bytes in rgba.as_chunks_mut::<4>().0 {
-                px_bytes[0] = ((u16::from(px_bytes[0]) * 244) / 255) as u8;
-                px_bytes[1] = ((u16::from(px_bytes[1]) * 236) / 255) as u8;
-                px_bytes[2] = ((u16::from(px_bytes[2]) * 216) / 255) as u8;
+pub(super) fn apply_pdf_theme(rgba: &mut RgbaImage, theme: ReaderTheme, image_rects: &[[f32; 4]]) {
+    if theme == ReaderTheme::Light {
+        return;
+    }
+    let w = rgba.width();
+    let h = rgba.height();
+    if w == 0 || h == 0 {
+        return;
+    }
+    let px_rects: Vec<[u32; 4]> = image_rects
+        .iter()
+        .map(|r| {
+            [
+                (r[0] * w as f32).floor() as u32,
+                (r[1] * h as f32).floor() as u32,
+                (r[2] * w as f32).ceil() as u32,
+                (r[3] * h as f32).ceil() as u32,
+            ]
+        })
+        .collect();
+
+    let raw: &mut [u8] = rgba.as_mut();
+    for y in 0..h {
+        let row_has_img = px_rects.iter().any(|r| y >= r[1] && y < r[3]);
+        for x in 0..w {
+            if row_has_img
+                && px_rects
+                    .iter()
+                    .any(|r| x >= r[0] && x < r[2] && y >= r[1] && y < r[3])
+            {
+                continue;
             }
-        }
-        ReaderTheme::Dark => {
-            for px_bytes in rgba.as_chunks_mut::<4>().0 {
-                let r = i32::from(px_bytes[0]);
-                let g = i32::from(px_bytes[1]);
-                let b = i32::from(px_bytes[2]);
-                let lum = (r + g + b) / 3;
-                let target_lum = 30 + ((255 - lum) * 200) / 255;
-                px_bytes[0] = (target_lum + (r - lum)).clamp(0, 255) as u8;
-                px_bytes[1] = (target_lum + (g - lum)).clamp(0, 255) as u8;
-                px_bytes[2] = (target_lum + (b - lum)).clamp(0, 255) as u8;
+            let idx = ((y * w + x) * 4) as usize;
+            let px_bytes = &mut raw[idx..idx + 3];
+            match theme {
+                ReaderTheme::Light => {}
+                ReaderTheme::Sepia => {
+                    px_bytes[0] = ((u16::from(px_bytes[0]) * 244) / 255) as u8;
+                    px_bytes[1] = ((u16::from(px_bytes[1]) * 236) / 255) as u8;
+                    px_bytes[2] = ((u16::from(px_bytes[2]) * 216) / 255) as u8;
+                }
+                ReaderTheme::Dark => {
+                    let r = i32::from(px_bytes[0]);
+                    let g = i32::from(px_bytes[1]);
+                    let b = i32::from(px_bytes[2]);
+                    let lum = (r + g + b) / 3;
+                    let target_lum = 30 + ((255 - lum) * 200) / 255;
+                    px_bytes[0] = (target_lum + (r - lum)).clamp(0, 255) as u8;
+                    px_bytes[1] = (target_lum + (g - lum)).clamp(0, 255) as u8;
+                    px_bytes[2] = (target_lum + (b - lum)).clamp(0, 255) as u8;
+                }
             }
         }
     }
@@ -340,13 +371,20 @@ mod tests {
     fn apply_pdf_theme_transforms_dark_and_sepia() {
         let mut img =
             RgbaImage::from_raw(2, 1, vec![255, 255, 255, 255, 0, 0, 0, 255]).expect("rgba");
-        apply_pdf_theme(&mut img, ReaderTheme::Dark);
+        apply_pdf_theme(&mut img, ReaderTheme::Dark, &[]);
         let raw = img.as_raw();
         assert_eq!(&raw[0..3], &[30, 30, 30]);
         assert_eq!(&raw[4..7], &[230, 230, 230]);
 
         let mut sepia = RgbaImage::from_raw(1, 1, vec![255, 255, 255, 255]).expect("rgba");
-        apply_pdf_theme(&mut sepia, ReaderTheme::Sepia);
+        apply_pdf_theme(&mut sepia, ReaderTheme::Sepia, &[]);
         assert_eq!(&sepia.as_raw()[0..3], &[244, 236, 216]);
+
+        // Pixels inside an embedded raster image rect must keep original colors.
+        let mut with_photo =
+            RgbaImage::from_raw(2, 1, vec![255, 255, 255, 255, 200, 100, 50, 255]).expect("rgba");
+        apply_pdf_theme(&mut with_photo, ReaderTheme::Dark, &[[0.5, 0.0, 1.0, 1.0]]);
+        assert_eq!(&with_photo.as_raw()[0..3], &[30, 30, 30]);
+        assert_eq!(&with_photo.as_raw()[4..7], &[200, 100, 50]);
     }
 }

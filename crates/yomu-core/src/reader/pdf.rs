@@ -10,10 +10,10 @@ use hayro::vello_cpu::color::palette::css::WHITE;
 use hayro::{PixmapSettings, RenderCache, RenderSettings, render};
 
 use crate::error::{Result, YomuError};
-use crate::reader::pdf_text::{PdfTextPage, extract_page_text};
+use crate::reader::pdf_text::{PdfTextPage, extract_page_image_rects, extract_page_text};
 
 /// A rasterized PDF page in RGBA8 format.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct RenderedPage {
     /// Width in pixels.
     pub width: u32,
@@ -21,6 +21,8 @@ pub struct RenderedPage {
     pub height: u32,
     /// Raw RGBA8 pixel buffer (`width * height * 4` bytes).
     pub rgba: Vec<u8>,
+    /// Normalized `[x0, y0, x1, y1]` rects of embedded raster images on the page.
+    pub image_rects: Vec<[f32; 4]>,
 }
 
 /// Reads and rasterizes pages from a `.pdf` file.
@@ -70,10 +72,12 @@ impl PdfReader {
         let width = u32::from(pixmap.width());
         let height = u32::from(pixmap.height());
         let rgba = pixmap.data_as_u8_slice().to_vec();
+        let image_rects = extract_page_image_rects(page);
         Ok(RenderedPage {
             width,
             height,
             rgba,
+            image_rects,
         })
     }
 

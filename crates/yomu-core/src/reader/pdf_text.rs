@@ -204,6 +204,58 @@ impl<'a> Device<'a> for TextCollector {
     fn pop_transparency_group(&mut self) {}
 }
 
+pub(crate) fn extract_page_image_rects(page: &Page<'_>) -> Vec<[f32; 4]> {
+    let (page_w, page_h) = page.render_dimensions();
+    if page_w <= 0.0 || page_h <= 0.0 {
+        return Vec::new();
+    }
+    let transform = page.initial_transform(true).to_kurbo();
+    let target = Rect::new(0.0, 0.0, page_w as f64, page_h as f64);
+    let cache = InterpreterCache::new();
+    let mut ctx = Context::new(
+        transform,
+        target,
+        &cache,
+        page.xref(),
+        InterpreterSettings::default(),
+    );
+    let mut collector = ImageRectCollector {
+        page_w: page_w as f64,
+        page_h: page_h as f64,
+        rects: Vec::new(),
+    };
+    interpret_page(page, &mut ctx, &mut collector);
+    collector.rects
+}
+
+struct ImageRectCollector {
+    page_w: f64,
+    page_h: f64,
+    rects: Vec<[f32; 4]>,
+}
+
+impl<'a> Device<'a> for ImageRectCollector {
+    fn draw_path(&mut self, _: &BezPath, _: DrawProps<'a>, _: &DrawMode) {}
+    fn push_clip_path(&mut self, _: &ClipPath) {}
+    fn push_transparency_group(&mut self, _: f32, _: Option<SoftMask<'a>>, _: BlendMode) {}
+    fn draw_glyph_run(&mut self, _: &GlyphRun<'_, 'a>, _: DrawProps<'a>, _: &DrawMode) {}
+    fn draw_image(&mut self, image: Image<'a, '_>, props: ImageDrawProps<'a>) {
+        if matches!(image, Image::Raster(_)) {
+            let local = Rect::new(0.0, 0.0, image.width() as f64, image.height() as f64);
+            let bbox = props.transform.transform_rect_bbox(local);
+            let x0 = (bbox.x0 / self.page_w).clamp(0.0, 1.0) as f32;
+            let y0 = (bbox.y0 / self.page_h).clamp(0.0, 1.0) as f32;
+            let x1 = (bbox.x1 / self.page_w).clamp(0.0, 1.0) as f32;
+            let y1 = (bbox.y1 / self.page_h).clamp(0.0, 1.0) as f32;
+            if x1 > x0 && y1 > y0 {
+                self.rects.push([x0, y0, x1, y1]);
+            }
+        }
+    }
+    fn pop_clip(&mut self) {}
+    fn pop_transparency_group(&mut self) {}
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
