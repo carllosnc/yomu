@@ -37,6 +37,30 @@ pub struct Strings {
     pub back_to_library: &'static str,
     /// Table of contents label.
     pub toc_label: &'static str,
+    /// Copy selected text label.
+    pub copy_text: &'static str,
+    /// Generate quote image button label.
+    pub generate_quote_image: &'static str,
+    /// Quote card title header.
+    pub quote_card_title: &'static str,
+    /// Light quote style label.
+    pub quote_style_light: &'static str,
+    /// Dark quote style label.
+    pub quote_style_dark: &'static str,
+    /// Sepia quote style label.
+    pub quote_style_sepia: &'static str,
+    /// Save PNG export button label.
+    pub save_png: &'static str,
+    /// Copy image to clipboard button label.
+    pub copy_image: &'static str,
+    /// Close dialog/overlay button label.
+    pub close_label: &'static str,
+    /// Page reference label in quote card.
+    pub page_label: &'static str,
+    /// Chapter reference label in quote card.
+    pub chapter_label: &'static str,
+    /// Toast message when quote is saved.
+    pub quote_saved: &'static str,
 }
 
 impl Strings {
@@ -61,6 +85,18 @@ impl Strings {
                 empty_library_desc: "Select a folder containing your books, comics, or manga. Subfolders become categories automatically.",
                 back_to_library: "Library",
                 toc_label: "Contents",
+                copy_text: "Copy",
+                generate_quote_image: "Quote Image",
+                quote_card_title: "Create Quote",
+                quote_style_light: "Light",
+                quote_style_dark: "Dark",
+                quote_style_sepia: "Sepia",
+                save_png: "Save PNG",
+                copy_image: "Copy Image",
+                close_label: "Close",
+                page_label: "Page",
+                chapter_label: "Chapter",
+                quote_saved: "Quote saved successfully",
             },
             Language::Pt => Self {
                 app_title: "Yomu",
@@ -80,6 +116,18 @@ impl Strings {
                 empty_library_desc: "Selecione uma pasta com seus livros, comics ou mangás. As subpastas viram categorias automaticamente.",
                 back_to_library: "Biblioteca",
                 toc_label: "Sumário",
+                copy_text: "Copiar",
+                generate_quote_image: "Cartão de Citação",
+                quote_card_title: "Criar Citação",
+                quote_style_light: "Claro",
+                quote_style_dark: "Escuro",
+                quote_style_sepia: "Sépia",
+                save_png: "Salvar PNG",
+                copy_image: "Copiar Imagem",
+                close_label: "Fechar",
+                page_label: "Página",
+                chapter_label: "Capítulo",
+                quote_saved: "Citação salva com sucesso",
             },
         }
     }
@@ -97,5 +145,32 @@ mod tests {
         assert!(!en.subtitle.is_empty());
         assert!(!pt.subtitle.is_empty());
         assert_ne!(en.increment, pt.increment);
+
+        assert!(!en.copy_text.is_empty());
+        assert!(!pt.copy_text.is_empty());
+        assert!(!en.generate_quote_image.is_empty());
+        assert!(!pt.generate_quote_image.is_empty());
+        assert!(!en.quote_card_title.is_empty());
+        assert!(!pt.quote_card_title.is_empty());
+        assert!(!en.quote_style_light.is_empty());
+        assert!(!pt.quote_style_light.is_empty());
+        assert!(!en.quote_style_dark.is_empty());
+        assert!(!pt.quote_style_dark.is_empty());
+        assert!(!en.quote_style_sepia.is_empty());
+        assert!(!pt.quote_style_sepia.is_empty());
+        assert!(!en.save_png.is_empty());
+        assert!(!pt.save_png.is_empty());
+        assert!(!en.copy_image.is_empty());
+        assert!(!pt.copy_image.is_empty());
+        assert!(!en.close_label.is_empty());
+        assert!(!pt.close_label.is_empty());
+        assert!(!en.page_label.is_empty());
+        assert!(!pt.page_label.is_empty());
+        assert!(!en.chapter_label.is_empty());
+        assert!(!pt.chapter_label.is_empty());
+        assert!(!en.quote_saved.is_empty());
+        assert!(!pt.quote_saved.is_empty());
+
+        assert_ne!(en.generate_quote_image, pt.generate_quote_image);
     }
 }
