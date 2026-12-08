@@ -33,6 +33,7 @@ hayro = "0.9"
 unrar = "0.5"
 sevenz-rust = "0.6"
 tar = "0.4"
+ab_glyph = "0.2"
 
 [profile.dev]
 opt-level = 2

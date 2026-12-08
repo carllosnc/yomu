@@ -10,6 +10,8 @@ pub mod error;
 pub mod library;
 /// Natural (numeric-aware) string comparison.
 pub mod natural_sort;
+/// Pure-Rust quote card image renderer.
+pub mod quote_card;
 /// Media readers and reading preferences.
 pub mod reader;
 /// Core application state and language primitives.
@@ -18,6 +20,9 @@ pub mod state;
 pub use error::{Result, YomuError};
 pub use library::{CategoryNode, LibraryItem, LibraryScanner, LibraryTree, MediaFormat, MediaKind};
 pub use natural_sort::natural_cmp;
+pub use quote_card::{
+    QuoteCardImage, QuoteCardInput, QuoteCardStyle, QuoteLocation, render_quote_card,
+};
 pub use reader::{
     BookMetadata, Chapter, ImageArchiveReader, PageLayout, PdfGlyphBox, PdfLink, PdfLinkTarget,
     PdfReader, PdfTextPage, ReadingDirection, RenderedPage, TextBlock, TextBookReader, TocEntry,
