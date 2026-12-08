@@ -10,6 +10,7 @@ use hayro::vello_cpu::color::palette::css::WHITE;
 use hayro::{PixmapSettings, RenderCache, RenderSettings, render};
 
 use crate::error::{Result, YomuError};
+use crate::reader::pdf_links::{PdfLink, extract_page_links};
 use crate::reader::pdf_text::{PdfTextPage, extract_page_image_rects, extract_page_text};
 
 /// A rasterized PDF page in RGBA8 format.
@@ -90,6 +91,11 @@ impl PdfReader {
             ))
         })?;
         extract_page_text(page)
+    }
+
+    /// Extracts clickable link annotations for the 0-based `index` page.
+    pub fn extract_links(&self, index: usize) -> Result<Vec<PdfLink>> {
+        extract_page_links(&self.pdf, index)
     }
 
     /// Rasterizes the first page as a cover image, if the PDF has at least one page.
