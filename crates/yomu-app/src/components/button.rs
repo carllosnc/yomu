@@ -1,21 +1,87 @@
+use gpui::prelude::FluentBuilder;
 use gpui::{
-    App, ClickEvent, ElementId, FontWeight, InteractiveElement, IntoElement, ParentElement,
-    StatefulInteractiveElement, Styled, Window, div,
+    App, ClickEvent, ElementId, FontWeight, Hsla, InteractiveElement, IntoElement, ParentElement,
+    Pixels, StatefulInteractiveElement, Styled, Window, div, px,
 };
 
 use crate::assets::{ICON_ARROW_LEFT, icon};
-use crate::theme;
+use crate::theme::{self, ButtonState, ButtonTokens};
 
 /// Visual style variants for [`action_button`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ButtonVariant {
-    /// High-emphasis accent button.
+    /// High-emphasis action button.
     Primary,
-    /// Neutral surface button.
+    /// Standard neutral surface button.
     Secondary,
 }
 
-/// Renders a reusable icon + label button with consistent padding, radius, and hover states.
+/// Core standardized 3D tactile button builder used across all Yomu buttons.
+#[allow(clippy::too_many_arguments)]
+pub fn tactile_button<F>(
+    id: impl Into<ElementId>,
+    label: Option<gpui::SharedString>,
+    icon_path: Option<&'static str>,
+    icon_size: f32,
+    icon_color: Option<Hsla>,
+    state: ButtonState,
+    radius: Pixels,
+    px_pad: Pixels,
+    py_pad: Pixels,
+    weight: FontWeight,
+    on_click: Option<F>,
+) -> gpui::Stateful<gpui::Div>
+where
+    F: Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+{
+    let tokens = ButtonTokens::for_state(state);
+    let enabled = state != ButtonState::Disabled;
+    let resolved_icon_color = icon_color.unwrap_or(tokens.icon_fg);
+
+    let mut face = div()
+        .flex()
+        .items_center()
+        .justify_center()
+        .gap_1p5()
+        .px(px_pad)
+        .py(py_pad)
+        .rounded(radius)
+        .bg(tokens.face)
+        .border_1()
+        .border_color(tokens.border)
+        .text_color(tokens.fg)
+        .text_sm()
+        .font_weight(weight)
+        .when(enabled, |el| {
+            el.hover(move |s| s.bg(tokens.hover_face).border_color(tokens.hover_border))
+        });
+
+    if let Some(path) = icon_path {
+        face = face.child(icon(path, icon_size, resolved_icon_color));
+    }
+    if let Some(text) = label {
+        face = face.child(text);
+    }
+
+    let lip = tokens.lip_px;
+    let pressed_pt = (lip - 1.0).max(1.0);
+    div()
+        .id(id)
+        .rounded(radius)
+        .bg(tokens.lip)
+        .pb(px(lip))
+        .shadow_sm()
+        .when(enabled, |el| {
+            el.cursor_pointer()
+                .active(move |s| s.pt(px(pressed_pt)).pb(px(1.0)))
+        })
+        .when_some(on_click, |el, handler| {
+            el.when(enabled, |btn| btn.on_click(handler))
+        })
+        .child(face)
+}
+
+/// Renders a reusable icon + label button with standardized 3D styling.
 pub fn action_button(
     id: impl Into<ElementId>,
     label: impl Into<gpui::SharedString>,
@@ -23,39 +89,57 @@ pub fn action_button(
     variant: ButtonVariant,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> impl IntoElement {
-    let (bg, hover_bg, fg) = match variant {
-        ButtonVariant::Primary => (theme::accent(), theme::accent(), theme::text_on_accent()),
-        ButtonVariant::Secondary => (
-            theme::surface_med(),
-            theme::surface_high(),
-            theme::text_primary(),
-        ),
+    let weight = match variant {
+        ButtonVariant::Primary => FontWeight::SEMIBOLD,
+        ButtonVariant::Secondary => FontWeight::MEDIUM,
     };
-
-    let base = div()
-        .id(id)
-        .cursor_pointer()
-        .flex()
-        .items_center()
-        .gap_1p5()
-        .px_3()
-        .py_2()
-        .rounded(theme::radius_md())
-        .bg(bg)
-        .hover(move |s| s.bg(hover_bg))
-        .text_color(fg)
-        .text_sm()
-        .on_click(on_click)
-        .child(icon(icon_path, 14.0, fg))
-        .child(label.into());
-
-    match variant {
-        ButtonVariant::Primary => base.font_weight(FontWeight::SEMIBOLD),
-        ButtonVariant::Secondary => base,
-    }
+    tactile_button(
+        id,
+        Some(label.into()),
+        Some(icon_path),
+        14.0,
+        None,
+        ButtonState::Default,
+        px(9999.0),
+        px(16.0),
+        px(7.0),
+        weight,
+        Some(on_click),
+    )
 }
 
-/// Renders a compact icon-only HUD button.
+/// Renders a standardized 3D toggle pill button with dark-contrast active state.
+pub fn toggle_pill_button<F>(
+    id: impl Into<ElementId>,
+    label: impl Into<gpui::SharedString>,
+    icon_path: Option<&'static str>,
+    active: bool,
+    on_click: F,
+) -> gpui::Stateful<gpui::Div>
+where
+    F: Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+{
+    let state = if active {
+        ButtonState::Selected
+    } else {
+        ButtonState::Default
+    };
+    tactile_button(
+        id,
+        Some(label.into()),
+        icon_path,
+        14.0,
+        None,
+        state,
+        px(9999.0),
+        px(16.0),
+        px(6.0),
+        FontWeight::MEDIUM,
+        Some(on_click),
+    )
+}
+
+/// Renders a compact circular 3D icon-only button.
 pub fn hud_icon_btn<F>(
     id: &'static str,
     icon_path: &'static str,
@@ -64,18 +148,22 @@ pub fn hud_icon_btn<F>(
 where
     F: Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 {
-    div()
-        .id(id)
-        .cursor_pointer()
-        .p_1p5()
-        .rounded(theme::radius_md())
-        .bg(theme::surface_med())
-        .hover(|s| s.bg(theme::surface_high()))
-        .on_click(on_click)
-        .child(icon(icon_path, 14.0, theme::text_primary()))
+    tactile_button(
+        id,
+        None,
+        Some(icon_path),
+        14.0,
+        None,
+        ButtonState::Default,
+        px(9999.0),
+        px(8.0),
+        px(8.0),
+        FontWeight::MEDIUM,
+        Some(on_click),
+    )
 }
 
-/// Renders a compact pill HUD button with optional leading icon.
+/// Renders a compact pill HUD button with optional leading icon and 3D styling.
 pub fn hud_pill_btn<F>(
     id: &'static str,
     label: impl Into<gpui::SharedString>,
@@ -85,28 +173,41 @@ pub fn hud_pill_btn<F>(
 where
     F: Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 {
-    let mut btn = div()
-        .id(id)
-        .cursor_pointer()
-        .px_2()
-        .py_1()
-        .rounded(theme::radius_md())
-        .bg(theme::surface_med())
-        .hover(|s| s.bg(theme::surface_high()))
-        .flex()
-        .items_center()
-        .gap_1()
-        .text_xs()
-        .font_weight(FontWeight::BOLD)
-        .text_color(theme::text_primary())
-        .on_click(on_click);
-    if let Some(path) = icon_path {
-        btn = btn.child(icon(path, 13.0, theme::text_primary()));
-    }
-    btn.child(label.into())
+    hud_toggle_pill_btn(id, label, icon_path, false, on_click)
 }
 
-/// Renders the compact HUD back-to-library button.
+/// Renders a compact pill HUD toggle button whose selected state changes only the button face.
+pub fn hud_toggle_pill_btn<F>(
+    id: &'static str,
+    label: impl Into<gpui::SharedString>,
+    icon_path: Option<&'static str>,
+    active: bool,
+    on_click: F,
+) -> gpui::Stateful<gpui::Div>
+where
+    F: Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+{
+    let state = if active {
+        ButtonState::Selected
+    } else {
+        ButtonState::Default
+    };
+    tactile_button(
+        id,
+        Some(label.into()),
+        icon_path,
+        13.0,
+        None,
+        state,
+        px(9999.0),
+        px(12.0),
+        px(5.0),
+        FontWeight::MEDIUM,
+        Some(on_click),
+    )
+}
+
+/// Renders the compact HUD back-to-library button with standardized 3D styling.
 pub fn hud_back_btn<F>(
     id: &'static str,
     label: &'static str,
@@ -115,23 +216,5 @@ pub fn hud_back_btn<F>(
 where
     F: Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 {
-    div()
-        .id(id)
-        .cursor_pointer()
-        .px_2p5()
-        .py_1()
-        .rounded(theme::radius_md())
-        .bg(theme::surface_med())
-        .hover(|s| s.bg(theme::surface_high()))
-        .flex()
-        .items_center()
-        .gap_1p5()
-        .on_click(on_click)
-        .child(icon(ICON_ARROW_LEFT, 14.0, theme::text_primary()))
-        .child(
-            div()
-                .text_sm()
-                .text_color(theme::text_primary())
-                .child(label),
-        )
+    hud_pill_btn(id, label, Some(ICON_ARROW_LEFT), on_click)
 }
