@@ -7649,7 +7649,7 @@ dependencies = [
 
 [[package]]
 name = "yomu-app"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "dirs 6.0.0",
  "gpui",
@@ -7669,7 +7669,7 @@ dependencies = [
 
 [[package]]
 name = "yomu-core"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "ab_glyph",
  "hayro",
@@ -7686,7 +7686,7 @@ dependencies = [
 
 [[package]]
 name = "yomu-shared"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "dirs 6.0.0",
  "serde",
