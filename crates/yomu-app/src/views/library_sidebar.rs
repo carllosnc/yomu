@@ -9,11 +9,12 @@ use gpui::{
 };
 use yomu_core::CategoryNode;
 
+use crate::actions::ToggleLanguage;
 use crate::assets::{
     ICON_BOOK, ICON_CHEVRON_DOWN, ICON_CHEVRON_RIGHT, ICON_FOLDER, ICON_FOLDER_PLUS,
     ICON_ROTATE_CCW, ICON_X, icon,
 };
-use crate::components::{PopupMenuItem, hud_icon_btn, popup_menu};
+use crate::components::{PopupMenuItem, hud_compact_text_btn, hud_icon_btn, popup_menu};
 use crate::theme::{self, ButtonState, ButtonTokens};
 use crate::views::library::{
     FolderContextMenu, LibraryFilter, LibraryView, ReloadAllEvent, RemoveRootEvent,
@@ -31,7 +32,7 @@ impl LibraryView {
         }
         let cur = filters.iter().position(|f| f == &self.filter).unwrap_or(0);
         let next = (cur as isize + step).rem_euclid(filters.len() as isize) as usize;
-        self.filter = filters[next].clone();
+        self.set_filter(filters[next].clone());
         self.selected_index = None;
         self.smooth_scroll_to(0.0, cx);
         cx.notify();
@@ -94,6 +95,13 @@ impl LibraryView {
                                     }),
                                 ))
                             })
+                            .child(hud_compact_text_btn(
+                                "toggle-language-btn",
+                                s.lang_code,
+                                |_, window, cx| {
+                                    window.dispatch_action(Box::new(ToggleLanguage), cx);
+                                },
+                            ))
                             .child(hud_icon_btn(
                                 "add-folder-btn",
                                 ICON_FOLDER_PLUS,
@@ -108,7 +116,7 @@ impl LibraryView {
                 all_count,
                 self.filter == LibraryFilter::All,
                 cx.listener(|this, _, _, cx| {
-                    this.filter = LibraryFilter::All;
+                    this.set_filter(LibraryFilter::All);
                     this.selected_index = None;
                     cx.notify();
                 }),
@@ -207,7 +215,7 @@ impl LibraryView {
                 name,
                 item_count,
                 cx.listener(move |this, _, _, cx| {
-                    this.filter = LibraryFilter::Category(path_for_select.clone());
+                    this.set_filter(LibraryFilter::Category(path_for_select.clone()));
                     this.selected_index = None;
                     cx.notify();
                 }),
