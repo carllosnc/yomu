@@ -115,8 +115,8 @@ fn estimate_wrapped_lines(text: &str, font_size: f32, max_width: f32) -> usize {
 }
 
 use gpui::{
-    AnyElement, Context, InteractiveElement, IntoElement, MouseButton, ParentElement, Styled,
-    Window, div, px,
+    AnyElement, Context, InteractiveElement, IntoElement, MouseButton, ParentElement,
+    ScrollWheelEvent, Styled, Window, div, px,
 };
 
 use crate::theme::{self, ReaderColors};
@@ -157,11 +157,11 @@ impl TextReaderView {
             && let Some(ch) = &self.chapter
             && let Some(&block_idx) = ch.anchors.get(&frag)
         {
-            if let Some(target_page) = pages
-                .iter()
-                .position(|r| r.contains(&block_idx))
-                .or_else(|| pages.iter().rposition(|r| r.start <= block_idx))
-            {
+            if let Some(target_page) = page_for_block(&pages, block_idx) {
+                self.page_index = target_page;
+            }
+        } else if let Some(block_idx) = self.pending_block.take() {
+            if let Some(target_page) = page_for_block(&pages, block_idx) {
                 self.page_index = target_page;
             }
         } else if self.pending_last_page {
@@ -197,6 +197,9 @@ impl TextReaderView {
         } else {
             Vec::new()
         };
+        if self.chapter.is_some() {
+            self.emit_progress(cx);
+        }
 
         let eyebrow = self.render_page_eyebrow(self.page_count, colors);
 
@@ -208,6 +211,27 @@ impl TextReaderView {
             .py_4()
             .flex()
             .justify_center()
+            .on_scroll_wheel(cx.listener(|this, ev: &ScrollWheelEvent, _, cx| {
+                if this.quote_overlay.modal.is_some()
+                    || this.quote_overlay.context_menu_pos.is_some()
+                {
+                    return;
+                }
+                let dy = f32::from(ev.delta.pixel_delta(px(36.0)).y);
+                if dy < -12.0 {
+                    this.next_page(cx);
+                } else if dy > 12.0 {
+                    this.prev_page(cx);
+                }
+            }))
+            .child(div().flex_1().h_full().on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, _, _, cx| {
+                    if this.quote_overlay.modal.is_none() {
+                        this.prev_page(cx);
+                    }
+                }),
+            ))
             .child(
                 div()
                     .id("text-page")
@@ -281,6 +305,21 @@ impl TextReaderView {
                             .children(blocks),
                     ),
             )
+            .child(div().flex_1().h_full().on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, _, _, cx| {
+                    if this.quote_overlay.modal.is_none() {
+                        this.next_page(cx);
+                    }
+                }),
+            ))
             .into_any_element()
     }
+}
+
+fn page_for_block(pages: &[Range<usize>], block_idx: usize) -> Option<usize> {
+    pages
+        .iter()
+        .position(|r| r.contains(&block_idx))
+        .or_else(|| pages.iter().rposition(|r| r.start <= block_idx))
 }
