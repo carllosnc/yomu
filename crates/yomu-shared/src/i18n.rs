@@ -59,6 +59,8 @@ pub struct Strings {
     pub page_label: &'static str,
     /// Chapter reference label in quote card.
     pub chapter_label: &'static str,
+    /// Short uppercase language code for toggle buttons (`"EN"` / `"PT"`).
+    pub lang_code: &'static str,
     /// Section reference label in text reader header.
     pub section_label: &'static str,
     /// Toast message when quote is saved.
@@ -106,6 +108,7 @@ impl Strings {
                 close_label: "Close",
                 page_label: "Page",
                 chapter_label: "Chapter",
+                lang_code: "EN",
                 section_label: "Section",
                 quote_saved: "Quote saved successfully",
                 quote_copied: "Image copied to clipboard",
@@ -142,6 +145,7 @@ impl Strings {
                 close_label: "Fechar",
                 page_label: "Página",
                 chapter_label: "Capítulo",
+                lang_code: "PT",
                 section_label: "Seção",
                 quote_saved: "Citação salva com sucesso",
                 quote_copied: "Imagem copiada para a área de transferência",
