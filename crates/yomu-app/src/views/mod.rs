@@ -1,6 +1,8 @@
 //! Application views for Yomu.
 
 pub mod library;
+mod library_folders;
+mod library_sidebar;
 mod page_source;
 mod pdf_overlay;
 pub mod quote_modal;
@@ -14,9 +16,11 @@ mod reader_image_scroll;
 mod reader_image_sidebar;
 pub mod reader_text;
 mod reader_text_hud;
+mod reader_text_images;
+mod reader_text_pagination;
 mod reader_text_selection;
 
-pub use library::{AddRootEvent, LibraryView, OpenItemEvent};
+pub use library::{AddRootEvent, LibraryView, OpenItemEvent, ReloadAllEvent, RemoveRootEvent};
 pub use quote_modal::{QuoteModal, QuoteModalCloseEvent};
 pub use reader::{ProgressSavedEvent, ReaderView};
 pub use reader_image::{PdfThemeEvent, ReaderBackEvent};
