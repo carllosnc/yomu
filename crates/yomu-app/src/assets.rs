@@ -26,7 +26,9 @@ pub const ICON_ROTATE_CCW: &str = "icons/rotate-ccw.svg";
 pub const ICON_GLOBE: &str = "icons/globe.svg";
 pub const ICON_SPARKLES: &str = "icons/sparkles.svg";
 pub const ICON_FOLDER: &str = "icons/folder.svg";
+pub const ICON_FOLDER_PLUS: &str = "icons/folder-plus.svg";
 pub const ICON_BOOK: &str = "icons/book.svg";
+pub const ICON_FILE_TEXT: &str = "icons/file-text.svg";
 pub const ICON_COMIC: &str = "icons/comic.svg";
 pub const ICON_SEARCH: &str = "icons/search.svg";
 pub const ICON_SETTINGS: &str = "icons/settings.svg";
@@ -44,6 +46,7 @@ pub const ICON_X: &str = "icons/x.svg";
 pub const ICON_COPY: &str = "icons/copy.svg";
 pub const ICON_DOWNLOAD: &str = "icons/download.svg";
 pub const ICON_CHECK: &str = "icons/check.svg";
+pub const ICON_CLOCK: &str = "icons/clock.svg";
 
 const ALL_ICON_PATHS: &[&str] = &[
     ICON_PLUS,
@@ -52,7 +55,9 @@ const ALL_ICON_PATHS: &[&str] = &[
     ICON_GLOBE,
     ICON_SPARKLES,
     ICON_FOLDER,
+    ICON_FOLDER_PLUS,
     ICON_BOOK,
+    ICON_FILE_TEXT,
     ICON_COMIC,
     ICON_SEARCH,
     ICON_SETTINGS,
@@ -70,6 +75,7 @@ const ALL_ICON_PATHS: &[&str] = &[
     ICON_COPY,
     ICON_DOWNLOAD,
     ICON_CHECK,
+    ICON_CLOCK,
 ];
 
 /// Registers embedded fonts (`Inter` and `JetBrains Mono`) into GPUI's `text_system`.
@@ -137,8 +143,14 @@ fn embedded_svg(path: &str) -> Option<&'static str> {
         ICON_FOLDER => Some(
             r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M216,72H131.31L104,44.69A15.86,15.86,0,0,0,92.69,40H40A16,16,0,0,0,24,56V200.62A15.4,15.4,0,0,0,39.38,216H216.89A15.13,15.13,0,0,0,232,200.89V88A16,16,0,0,0,216,72ZM40,56H92.69l16,16H40ZM216,200H40V88H216Z"/></svg>"#,
         ),
+        ICON_FOLDER_PLUS => Some(
+            r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M216,72H131.31L104,44.69A15.86,15.86,0,0,0,92.69,40H40A16,16,0,0,0,24,56V200.62A15.4,15.4,0,0,0,39.38,216H216.89A15.13,15.13,0,0,0,232,200.89V88A16,16,0,0,0,216,72ZM40,56H92.69l16,16H40ZM216,200H40V88H216Zm-56-56a8,8,0,0,1-8,8H136v16a8,8,0,0,1-16,0V152H104a8,8,0,0,1,0-16h16V120a8,8,0,0,1,16,0v16h16A8,8,0,0,1,160,144Z"/></svg>"#,
+        ),
         ICON_BOOK => Some(
             r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M232,48H160a40,40,0,0,0-32,16A40,40,0,0,0,96,48H24a8,8,0,0,0-8,8V200a8,8,0,0,0,8,8H96a24,24,0,0,1,24,24,8,8,0,0,0,16,0,24,24,0,0,1,24-24h72a8,8,0,0,0,8-8V56A8,8,0,0,0,232,48ZM96,192H32V64H96a24,24,0,0,1,24,24V200A39.81,39.81,0,0,0,96,192Zm128,0H160a39.81,39.81,0,0,0-24,8V88a24,24,0,0,1,24-24h64Z"/></svg>"#,
+        ),
+        ICON_FILE_TEXT => Some(
+            r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M213.66,82.34l-56-56A8,8,0,0,0,152,24H56A16,16,0,0,0,40,40V216a16,16,0,0,0,16,16H200a16,16,0,0,0,16-16V88A8,8,0,0,0,213.66,82.34ZM160,51.31,188.69,80H160ZM200,216H56V40h88V88a8,8,0,0,0,8,8h48V216Zm-32-80a8,8,0,0,1-8,8H96a8,8,0,0,1,0-16h64A8,8,0,0,1,168,136Zm0,32a8,8,0,0,1-8,8H96a8,8,0,0,1,0-16h64A8,8,0,0,1,168,168Z"/></svg>"#,
         ),
         ICON_COMIC => Some(
             r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M216,40H72A16,16,0,0,0,56,56V72H40A16,16,0,0,0,24,88V200a16,16,0,0,0,16,16H184a16,16,0,0,0,16-16V184h16a16,16,0,0,0,16-16V56A16,16,0,0,0,216,40ZM72,56H216v62.75l-10.07-10.06a16,16,0,0,0-22.63,0l-20,20-44-44a16,16,0,0,0-22.62,0L72,109.37ZM184,200H40V88H56v80a16,16,0,0,0,16,16H184Zm32-32H72V132l36-36,49.66,49.66a8,8,0,0,0,11.31,0L194.63,120,216,141.38V168ZM160,84a12,12,0,1,1,12,12A12,12,0,0,1,160,84Z"/></svg>"#,
@@ -190,6 +202,9 @@ fn embedded_svg(path: &str) -> Option<&'static str> {
         ),
         ICON_CHECK => Some(
             r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M229.66,77.66l-128,128a8,8,0,0,1-11.32,0l-56-56a8,8,0,0,1,11.32-11.32L96,188.69,218.34,66.34a8,8,0,0,1,11.32,11.32Z"/></svg>"#,
+        ),
+        ICON_CLOCK => Some(
+            r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M128,24A104,104,0,1,0,232,128,104.11,104.11,0,0,0,128,24Zm0,192a88,88,0,1,1,88-88A88.1,88.1,0,0,1,128,216Zm64-88a8,8,0,0,1-8,8H128a8,8,0,0,1-8-8V72a8,8,0,0,1,16,0v48h48A8,8,0,0,1,192,128Z"/></svg>"#,
         ),
         _ => None,
     }
