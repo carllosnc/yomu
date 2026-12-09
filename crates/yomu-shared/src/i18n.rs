@@ -61,6 +61,8 @@ pub struct Strings {
     pub chapter_label: &'static str,
     /// Toast message when quote is saved.
     pub quote_saved: &'static str,
+    /// Toast message when quote image is copied.
+    pub quote_copied: &'static str,
 }
 
 impl Strings {
@@ -97,6 +99,7 @@ impl Strings {
                 page_label: "Page",
                 chapter_label: "Chapter",
                 quote_saved: "Quote saved successfully",
+                quote_copied: "Image copied to clipboard",
             },
             Language::Pt => Self {
                 app_title: "Yomu",
@@ -128,6 +131,7 @@ impl Strings {
                 page_label: "Página",
                 chapter_label: "Capítulo",
                 quote_saved: "Citação salva com sucesso",
+                quote_copied: "Imagem copiada para a área de transferência",
             },
         }
     }
@@ -170,6 +174,8 @@ mod tests {
         assert!(!pt.chapter_label.is_empty());
         assert!(!en.quote_saved.is_empty());
         assert!(!pt.quote_saved.is_empty());
+        assert!(!en.quote_copied.is_empty());
+        assert!(!pt.quote_copied.is_empty());
 
         assert_ne!(en.generate_quote_image, pt.generate_quote_image);
     }
