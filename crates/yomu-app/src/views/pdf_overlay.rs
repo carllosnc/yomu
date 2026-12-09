@@ -227,7 +227,7 @@ impl PdfSelectionState {
                 MouseButton::Left,
                 cx.listener(move |view, ev: &gpui::MouseDownEvent, _, cx| {
                     view.quote_overlay.context_menu_pos = None;
-                    if ev.modifiers.control || ev.modifiers.platform || ev.modifiers.alt {
+                    if ev.modifiers.control || ev.modifiers.platform {
                         return;
                     }
                     view.pdf_selection.handle_mouse_down(page, ev.position);
