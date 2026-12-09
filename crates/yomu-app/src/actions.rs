@@ -3,9 +3,6 @@ use gpui::actions;
 actions!(
     yomu_app,
     [
-        Increment,
-        Decrement,
-        ResetCounter,
         ToggleLanguage,
         QuitApp,
         NextPage,
@@ -20,5 +17,8 @@ actions!(
         CopySelection,
         ScrollUp,
         ScrollDown,
+        ActivateSelected,
+        NextFolder,
+        PrevFolder,
     ]
 );
