@@ -1,6 +1,6 @@
-# Release Guide & Procedure — Desk Rust
+# Release Guide & Procedure — Yomu
 
-This document defines the official, standardized release workflow for **Desk Rust** (and derivative desktop applications built from this base). All contributors and AI agents must adhere strictly to these procedures when preparing, verifying, and publishing releases.
+This document defines the official, standardized release workflow for **Yomu**. All contributors and AI agents must adhere strictly to these procedures when preparing, verifying, and publishing releases.
 
 ---
 
