@@ -129,7 +129,7 @@ impl ReaderView {
         }
         match &self.engine {
             ActiveEngine::Image(e) => e.update(cx, |v, cx| v.next_page(cx)),
-            ActiveEngine::Text(e) => e.update(cx, |v, cx| v.next_chapter(cx)),
+            ActiveEngine::Text(e) => e.update(cx, |v, cx| v.next_page(cx)),
         }
     }
 
@@ -140,7 +140,7 @@ impl ReaderView {
         }
         match &self.engine {
             ActiveEngine::Image(e) => e.update(cx, |v, cx| v.prev_page(cx)),
-            ActiveEngine::Text(e) => e.update(cx, |v, cx| v.prev_chapter(cx)),
+            ActiveEngine::Text(e) => e.update(cx, |v, cx| v.prev_page(cx)),
         }
     }
 
