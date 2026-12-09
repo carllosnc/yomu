@@ -186,20 +186,10 @@ pub(crate) fn draw_text_line(
     }
 }
 
-pub(crate) fn fill_vertical_gradient(img: &mut RgbaImage, top: [u8; 4], bottom: [u8; 4]) {
-    let height = img.height().max(1);
-    let denom = (height - 1).max(1) as f32;
-    for y in 0..height {
-        let t = y as f32 / denom;
-        let pixel = Rgba([
-            lerp_u8(top[0], bottom[0], t),
-            lerp_u8(top[1], bottom[1], t),
-            lerp_u8(top[2], bottom[2], t),
-            lerp_u8(top[3], bottom[3], t),
-        ]);
-        for x in 0..img.width() {
-            img.put_pixel(x, y, pixel);
-        }
+pub(crate) fn fill_solid(img: &mut RgbaImage, color: [u8; 4]) {
+    let pixel = Rgba(color);
+    for px in img.pixels_mut() {
+        *px = pixel;
     }
 }
 
@@ -214,20 +204,6 @@ pub(crate) fn draw_rounded_rect(
 ) {
     draw_rounded_sdf(img, x, y, w, h, radius, color, |dist| {
         (0.5 - dist).clamp(0.0, 1.0)
-    });
-}
-
-pub(crate) fn draw_rounded_border(
-    img: &mut RgbaImage,
-    x: f32,
-    y: f32,
-    w: f32,
-    h: f32,
-    radius: f32,
-    color: [u8; 4],
-) {
-    draw_rounded_sdf(img, x, y, w, h, radius, color, |dist| {
-        (1.0 - (dist + 0.5).abs()).clamp(0.0, 1.0)
     });
 }
 
@@ -280,8 +256,4 @@ fn blend_pixel(img: &mut RgbaImage, x: u32, y: u32, src: [u8; 4], coverage: f32)
         (255.0 * (alpha + (dst[3] as f32 / 255.0) * inv)).round() as u8,
     ]);
     img.put_pixel(x, y, out);
-}
-
-fn lerp_u8(a: u8, b: u8, t: f32) -> u8 {
-    (a as f32 + (b as f32 - a as f32) * t).round() as u8
 }
