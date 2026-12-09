@@ -3,6 +3,7 @@
 use std::fs;
 use std::io::Read;
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
 
 use zip::ZipArchive;
 
@@ -25,6 +26,7 @@ pub struct ImageArchiveReader {
     path: PathBuf,
     kind: ImageSourceKind,
     pages: Vec<String>,
+    zip_cache: Option<Arc<Mutex<ZipArchive<fs::File>>>>,
 }
 
 impl ImageArchiveReader {
@@ -48,6 +50,7 @@ impl ImageArchiveReader {
                 path: path.to_path_buf(),
                 kind: ImageSourceKind::Folder,
                 pages,
+                zip_cache: None,
             });
         }
 
@@ -58,19 +61,24 @@ impl ImageArchiveReader {
             _ => ImageSourceKind::Cbz,
         };
 
-        let mut pages = match kind {
-            ImageSourceKind::Cbz => list_cbz_pages(path)?,
-            ImageSourceKind::Cbr => list_cbr_pages(path)?,
-            ImageSourceKind::Cb7 => list_cb7_pages(path)?,
-            ImageSourceKind::Cbt => list_cbt_pages(path)?,
-            ImageSourceKind::Folder => Vec::new(),
+        let (pages, zip_cache) = match kind {
+            ImageSourceKind::Cbz => {
+                let (p, z) = open_cbz_and_list(path)?;
+                (p, Some(Arc::new(Mutex::new(z))))
+            }
+            ImageSourceKind::Cbr => (list_cbr_pages(path)?, None),
+            ImageSourceKind::Cb7 => (list_cb7_pages(path)?, None),
+            ImageSourceKind::Cbt => (list_cbt_pages(path)?, None),
+            ImageSourceKind::Folder => (Vec::new(), None),
         };
+        let mut pages = pages;
         pages.sort_by(|a, b| natural_cmp(a, b));
 
         Ok(Self {
             path: path.to_path_buf(),
             kind,
             pages,
+            zip_cache,
         })
     }
 
@@ -95,7 +103,10 @@ impl ImageArchiveReader {
 
         match self.kind {
             ImageSourceKind::Folder => Ok(fs::read(self.path.join(name))?),
-            ImageSourceKind::Cbz => read_cbz_page(&self.path, name),
+            ImageSourceKind::Cbz => match &self.zip_cache {
+                Some(cache) => read_cbz_page_cached(cache, name),
+                None => read_cbz_page(&self.path, name),
+            },
             ImageSourceKind::Cbr => read_cbr_page(&self.path, name),
             ImageSourceKind::Cb7 => read_cb7_page(&self.path, name),
             ImageSourceKind::Cbt => read_cbt_page(&self.path, name),
@@ -111,7 +122,7 @@ impl ImageArchiveReader {
     }
 }
 
-fn list_cbz_pages(path: &Path) -> Result<Vec<String>> {
+fn open_cbz_and_list(path: &Path) -> Result<(Vec<String>, ZipArchive<fs::File>)> {
     let file = fs::File::open(path)?;
     let archive = ZipArchive::new(file).map_err(|e| YomuError::Archive(e.to_string()))?;
     let mut pages = Vec::new();
@@ -123,7 +134,19 @@ fn list_cbz_pages(path: &Path) -> Result<Vec<String>> {
             pages.push(name.to_string());
         }
     }
-    Ok(pages)
+    Ok((pages, archive))
+}
+
+fn read_cbz_page_cached(cache: &Mutex<ZipArchive<fs::File>>, name: &str) -> Result<Vec<u8>> {
+    let mut archive = cache
+        .lock()
+        .map_err(|_| YomuError::Archive("zip archive lock poisoned".to_string()))?;
+    let mut entry = archive
+        .by_name(name)
+        .map_err(|e| YomuError::Archive(e.to_string()))?;
+    let mut buf = Vec::with_capacity(entry.size() as usize);
+    entry.read_to_end(&mut buf)?;
+    Ok(buf)
 }
 
 fn read_cbz_page(path: &Path, name: &str) -> Result<Vec<u8>> {
