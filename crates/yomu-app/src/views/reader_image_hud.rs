@@ -11,7 +11,9 @@ use crate::assets::{
     ICON_ARROW_LEFT, ICON_ARROW_RIGHT, ICON_BOOK, ICON_CONTINUOUS_SCROLL, ICON_CONTRAST,
     ICON_MAXIMIZE, ICON_MINUS, ICON_MOON, ICON_PLUS, ICON_SINGLE_PAGE, ICON_SUN,
 };
-use crate::components::{hud_back_btn, hud_icon_btn, hud_pill_btn, hud_toggle_pill_btn};
+use crate::components::{
+    hud_back_btn, hud_divider, hud_icon_btn, hud_pill_btn, hud_toggle_pill_btn,
+};
 use crate::theme;
 use crate::views::page_source::zoom_label;
 use crate::views::reader_image::{ImageReaderView, PdfThemeEvent, ReaderBackEvent};
@@ -219,14 +221,6 @@ impl ImageReaderView {
                     )),
             )
     }
-}
-
-fn hud_divider() -> impl IntoElement {
-    div()
-        .w(px(1.0))
-        .h(px(16.0))
-        .mx_1()
-        .bg(theme::border_subtle())
 }
 
 #[cfg(test)]
