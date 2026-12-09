@@ -34,6 +34,16 @@ pub const ICON_ARROW_LEFT: &str = "icons/arrow-left.svg";
 pub const ICON_ARROW_RIGHT: &str = "icons/arrow-right.svg";
 pub const ICON_CHEVRON_RIGHT: &str = "icons/chevron-right.svg";
 pub const ICON_CHEVRON_DOWN: &str = "icons/chevron-down.svg";
+pub const ICON_SINGLE_PAGE: &str = "icons/single-page.svg";
+pub const ICON_CONTINUOUS_SCROLL: &str = "icons/continuous-scroll.svg";
+pub const ICON_SUN: &str = "icons/sun.svg";
+pub const ICON_MOON: &str = "icons/moon.svg";
+pub const ICON_CONTRAST: &str = "icons/contrast.svg";
+pub const ICON_MAXIMIZE: &str = "icons/maximize.svg";
+pub const ICON_X: &str = "icons/x.svg";
+pub const ICON_COPY: &str = "icons/copy.svg";
+pub const ICON_DOWNLOAD: &str = "icons/download.svg";
+pub const ICON_CHECK: &str = "icons/check.svg";
 
 const ALL_ICON_PATHS: &[&str] = &[
     ICON_PLUS,
@@ -50,6 +60,16 @@ const ALL_ICON_PATHS: &[&str] = &[
     ICON_ARROW_RIGHT,
     ICON_CHEVRON_RIGHT,
     ICON_CHEVRON_DOWN,
+    ICON_SINGLE_PAGE,
+    ICON_CONTINUOUS_SCROLL,
+    ICON_SUN,
+    ICON_MOON,
+    ICON_CONTRAST,
+    ICON_MAXIMIZE,
+    ICON_X,
+    ICON_COPY,
+    ICON_DOWNLOAD,
+    ICON_CHECK,
 ];
 
 /// Registers embedded fonts (`Inter` and `JetBrains Mono`) into GPUI's `text_system`.
@@ -140,6 +160,36 @@ fn embedded_svg(path: &str) -> Option<&'static str> {
         ),
         ICON_CHEVRON_DOWN => Some(
             r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M213.66,101.66l-80,80a8,8,0,0,1-11.32,0l-80-80A8,8,0,0,1,53.66,90.34L128,164.69l74.34-74.35a8,8,0,0,1,11.32,11.32Z"/></svg>"#,
+        ),
+        ICON_SINGLE_PAGE => Some(
+            r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M200,32H56A16,16,0,0,0,40,48V208a16,16,0,0,0,16,16H200a16,16,0,0,0,16-16V48A16,16,0,0,0,200,32Zm0,176H56V48H200V208Z"/></svg>"#,
+        ),
+        ICON_CONTINUOUS_SCROLL => Some(
+            r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M208,32H48A16,16,0,0,0,32,48V96a16,16,0,0,0,16,16H208a16,16,0,0,0,16-16V48A16,16,0,0,0,208,32Zm0,64H48V48H208V96Zm0,48H48a16,16,0,0,0-16,16v48a16,16,0,0,0,16,16H208a16,16,0,0,0,16-16V160A16,16,0,0,0,208,144Zm0,64H48V160H208v48Z"/></svg>"#,
+        ),
+        ICON_SUN => Some(
+            r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M120,40V16a8,8,0,0,1,16,0V40a8,8,0,0,1-16,0Zm72,88a64,64,0,1,1-64-64A64.07,64.07,0,0,1,192,128Zm-16,0a48,48,0,1,0-48,48A48.05,48.05,0,0,0,176,128ZM58.34,69.66A8,8,0,0,0,69.66,58.34l-16-16A8,8,0,0,0,42.34,53.66Zm0,116.68-16,16a8,8,0,0,0,11.32,11.32l16-16a8,8,0,0,0-11.32-11.32ZM192,72a8,8,0,0,0,5.66-2.34l16-16a8,8,0,0,0-11.32-11.32l-16,16A8,8,0,0,0,192,72Zm5.66,114.34a8,8,0,0,0-11.32,11.32l16,16a8,8,0,0,0,11.32-11.32ZM48,128a8,8,0,0,0-8-8H16a8,8,0,0,0,0,16H40A8,8,0,0,0,48,128Zm80,80a8,8,0,0,0-8,8v24a8,8,0,0,0,16,0V216A8,8,0,0,0,128,208Zm112-88H216a8,8,0,0,0,0,16h24a8,8,0,0,0,0-16Z"/></svg>"#,
+        ),
+        ICON_MOON => Some(
+            r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M233.54,142.23a8,8,0,0,0-8-2,88.08,88.08,0,0,1-109.8-109.8,8,8,0,0,0-10-10,104.84,104.84,0,0,0-52.91,37A104,104,0,0,0,136,224a103.09,103.09,0,0,0,62.52-20.88,104.84,104.84,0,0,0,37-52.91A8,8,0,0,0,233.54,142.23ZM188.9,190.34A88,88,0,0,1,65.66,67.11a89,89,0,0,1,31.4-26A106,106,0,0,0,96,56,104.11,104.11,0,0,0,200,160a106,106,0,0,0,14.92-1.06A89,89,0,0,1,188.9,190.34Z"/></svg>"#,
+        ),
+        ICON_CONTRAST => Some(
+            r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M128,24A104,104,0,1,0,232,128,104.11,104.11,0,0,0,128,24Zm0,192V40a88,88,0,0,1,0,176Z"/></svg>"#,
+        ),
+        ICON_MAXIMIZE => Some(
+            r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M216,48V88a8,8,0,0,1-16,0V56H168a8,8,0,0,1,0-16h40A8,8,0,0,1,216,48ZM88,200H56V168a8,8,0,0,0-16,0v40a8,8,0,0,0,8,8H88a8,8,0,0,0,0-16Zm120-40a8,8,0,0,0-8,8v32H168a8,8,0,0,0,0,16h40a8,8,0,0,0,8-8V168A8,8,0,0,0,208,160ZM88,40H48a8,8,0,0,0-8,8V88a8,8,0,0,0,16,0V56H88a8,8,0,0,0,0-16Z"/></svg>"#,
+        ),
+        ICON_X => Some(
+            r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M205.66,194.34a8,8,0,0,1-11.32,11.32L128,139.31,61.66,205.66a8,8,0,0,1-11.32-11.32L116.69,128,50.34,61.66A8,8,0,0,1,61.66,50.34L128,116.69l66.34-66.35a8,8,0,0,1,11.32,11.32L139.31,128Z"/></svg>"#,
+        ),
+        ICON_COPY => Some(
+            r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M216,32H88a8,8,0,0,0-8,8V80H40a8,8,0,0,0-8,8V216a8,8,0,0,0,8,8H168a8,8,0,0,0,8-8V176h40a8,8,0,0,0,8-8V40A8,8,0,0,0,216,32ZM160,208H48V96H160Zm48-48H176V88a8,8,0,0,0-8-8H96V48H208Z"/></svg>"#,
+        ),
+        ICON_DOWNLOAD => Some(
+            r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M224,144v64a8,8,0,0,1-8,8H40a8,8,0,0,1-8-8V144a8,8,0,0,1,16,0v56H208V144a8,8,0,0,1,16,0Zm-101.66,5.66a8,8,0,0,0,11.32,0l40-40a8,8,0,0,0-11.32-11.32L136,124.69V32a8,8,0,0,0-16,0v92.69L93.66,98.34a8,8,0,0,0-11.32,11.32Z"/></svg>"#,
+        ),
+        ICON_CHECK => Some(
+            r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M229.66,77.66l-128,128a8,8,0,0,1-11.32,0l-56-56a8,8,0,0,1,11.32-11.32L96,188.69,218.34,66.34a8,8,0,0,1,11.32,11.32Z"/></svg>"#,
         ),
         _ => None,
     }
