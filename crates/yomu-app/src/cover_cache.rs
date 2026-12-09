@@ -54,88 +54,149 @@ impl CoverCache {
         fs::read_to_string(path).ok()?.trim().parse().ok()
     }
 
-    /// Returns the cached page count or reads it from the media file and caches it.
-    pub fn get_or_fetch_page_count(
-        &self,
-        item_key: &str,
-        item_path: &Path,
-        format: MediaFormat,
-    ) -> Option<usize> {
-        if let Some(count) = self.cached_page_count(item_key) {
-            return Some(count);
-        }
-
-        let count = match format {
-            MediaFormat::Pdf => PdfReader::open(item_path).ok()?.page_count(),
-            MediaFormat::Cbz
-            | MediaFormat::Cbr
-            | MediaFormat::Cb7
-            | MediaFormat::Cbt
-            | MediaFormat::ImageFolder => ImageArchiveReader::open(item_path).ok()?.page_count(),
-            MediaFormat::Epub | MediaFormat::Txt | MediaFormat::Md => return None,
-        };
-
-        if fs::create_dir_all(&self.dir).is_ok() {
-            let path = self.cached_path(item_key).with_extension("pages");
-            let _ = fs::write(path, count.to_string());
-        }
-        Some(count)
-    }
-
     /// Returns the cached thumbnail path if present, or extracts and resizes the cover.
+    #[cfg(test)]
     pub fn get_or_generate(
         &self,
         item_key: &str,
         item_path: &Path,
         format: MediaFormat,
     ) -> Option<PathBuf> {
+        self.load_or_generate_metadata(item_key, item_path, format)
+            .0
+    }
+
+    /// Loads or generates both cover thumbnail and page count in a single file open.
+    pub fn load_or_generate_metadata(
+        &self,
+        item_key: &str,
+        item_path: &Path,
+        format: MediaFormat,
+    ) -> (Option<PathBuf>, Option<usize>) {
         let out_path = self.cached_path(item_key);
-        if out_path.exists() {
-            return Some(out_path);
-        }
-
-        let decoded = if format == MediaFormat::Pdf {
-            let page = PdfReader::open(item_path)
-                .ok()
-                .and_then(|r| r.cover_rgba().ok().flatten())?;
-            let rgba = image::RgbaImage::from_raw(page.width, page.height, page.rgba)?;
-            DynamicImage::ImageRgba8(rgba)
+        let has_cover = out_path.exists();
+        let is_paged = is_paged_format(format);
+        let cached_count = if is_paged {
+            self.cached_page_count(item_key)
         } else {
-            let cover_bytes = match format {
-                MediaFormat::Cbz
-                | MediaFormat::Cbr
-                | MediaFormat::Cb7
-                | MediaFormat::Cbt
-                | MediaFormat::ImageFolder => ImageArchiveReader::open(item_path)
-                    .ok()
-                    .and_then(|r| r.cover_bytes().ok().flatten()),
-                MediaFormat::Epub => TextBookReader::open(item_path)
-                    .ok()
-                    .and_then(|r| r.cover_bytes().ok().flatten()),
-                MediaFormat::Pdf | MediaFormat::Txt | MediaFormat::Md => None,
-            }?;
-
-            match image::load_from_memory(&cover_bytes) {
-                Ok(img) => img,
-                Err(err) => {
-                    warn!(path = %item_path.display(), error = %err, "Failed to decode cover image");
-                    return None;
-                }
-            }
+            None
         };
 
+        if has_cover && (!is_paged || cached_count.is_some()) {
+            return (Some(out_path), cached_count);
+        }
+
+        let need_cover = !has_cover;
+        let need_count = is_paged && cached_count.is_none();
+
+        let (decoded_cover, fetched_count) = match format {
+            MediaFormat::Pdf => match PdfReader::open(item_path) {
+                Ok(reader) => {
+                    let count = need_count.then(|| reader.page_count());
+                    let img = if need_cover {
+                        reader
+                            .cover_rgba()
+                            .ok()
+                            .flatten()
+                            .and_then(|p| image::RgbaImage::from_raw(p.width, p.height, p.rgba))
+                            .map(DynamicImage::ImageRgba8)
+                    } else {
+                        None
+                    };
+                    (img, count)
+                }
+                Err(_) => (None, None),
+            },
+            MediaFormat::Cbz
+            | MediaFormat::Cbr
+            | MediaFormat::Cb7
+            | MediaFormat::Cbt
+            | MediaFormat::ImageFolder => match ImageArchiveReader::open(item_path) {
+                Ok(reader) => {
+                    let count = need_count.then(|| reader.page_count());
+                    let img = if need_cover {
+                        reader
+                            .cover_bytes()
+                            .ok()
+                            .flatten()
+                            .and_then(|bytes| decode_cover_bytes(&bytes, item_path))
+                    } else {
+                        None
+                    };
+                    (img, count)
+                }
+                Err(_) => (None, None),
+            },
+            MediaFormat::Epub => {
+                let img = if need_cover {
+                    TextBookReader::open(item_path)
+                        .ok()
+                        .and_then(|r| r.cover_bytes().ok().flatten())
+                        .and_then(|bytes| decode_cover_bytes(&bytes, item_path))
+                } else {
+                    None
+                };
+                (img, None)
+            }
+            MediaFormat::Txt | MediaFormat::Md => (None, None),
+        };
+
+        let final_count = cached_count.or_else(|| {
+            if let Some(count) = fetched_count {
+                if fs::create_dir_all(&self.dir).is_ok() {
+                    let path = out_path.with_extension("pages");
+                    let _ = fs::write(path, count.to_string());
+                }
+                Some(count)
+            } else {
+                None
+            }
+        });
+
+        let final_cover = if has_cover {
+            Some(out_path)
+        } else if let Some(decoded) = decoded_cover {
+            self.save_cover_image(&out_path, decoded)
+        } else {
+            None
+        };
+
+        (final_cover, final_count)
+    }
+
+    fn save_cover_image(&self, out_path: &Path, decoded: DynamicImage) -> Option<PathBuf> {
         let resized = decoded.resize(THUMB_MAX_WIDTH, THUMB_MAX_HEIGHT, FilterType::Triangle);
         if let Err(err) = fs::create_dir_all(&self.dir) {
             warn!(dir = %self.dir.display(), error = %err, "Failed to create cover cache dir");
             return None;
         }
-
-        if let Err(err) = resized.save_with_format(&out_path, image::ImageFormat::Png) {
+        if let Err(err) = resized.save_with_format(out_path, image::ImageFormat::Png) {
             warn!(path = %out_path.display(), error = %err, "Failed to write cover thumbnail");
             return None;
         }
+        Some(out_path.to_path_buf())
+    }
+}
 
-        Some(out_path)
+fn is_paged_format(format: MediaFormat) -> bool {
+    matches!(
+        format,
+        MediaFormat::Pdf
+            | MediaFormat::Cbz
+            | MediaFormat::Cbr
+            | MediaFormat::Cb7
+            | MediaFormat::Cbt
+            | MediaFormat::ImageFolder
+    )
+}
+
+fn decode_cover_bytes(bytes: &[u8], item_path: &Path) -> Option<DynamicImage> {
+    match image::load_from_memory(bytes) {
+        Ok(img) => Some(img),
+        Err(err) => {
+            warn!(path = %item_path.display(), error = %err, "Failed to decode cover image");
+            None
+        }
     }
 }
 
