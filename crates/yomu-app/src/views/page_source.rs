@@ -218,18 +218,42 @@ pub(super) fn apply_pdf_theme(rgba: &mut RgbaImage, theme: ReaderTheme, image_re
         }
         return;
     }
+    let row_bytes = (w as usize) * 4;
+    let mut row_spans: Vec<(u32, u32)> = Vec::with_capacity(px_rects.len());
     for y in 0..h {
-        let row_has_img = px_rects.iter().any(|r| y >= r[1] && y < r[3]);
-        for x in 0..w {
-            if row_has_img
-                && px_rects
-                    .iter()
-                    .any(|r| x >= r[0] && x < r[2] && y >= r[1] && y < r[3])
-            {
-                continue;
+        row_spans.clear();
+        for r in &px_rects {
+            if y >= r[1] && y < r[3] {
+                let x0 = r[0].min(w);
+                let x1 = r[2].min(w);
+                if x0 < x1 {
+                    row_spans.push((x0, x1));
+                }
             }
-            let idx = ((y * w + x) * 4) as usize;
-            tint_pixel(&mut raw[idx..idx + 3], theme);
+        }
+        let row = &mut raw[(y as usize) * row_bytes..(y as usize + 1) * row_bytes];
+        if row_spans.is_empty() {
+            for px_bytes in row.as_chunks_mut::<4>().0 {
+                tint_pixel(&mut px_bytes[..3], theme);
+            }
+            continue;
+        }
+        row_spans.sort_unstable_by_key(|s| s.0);
+        let mut cursor = 0u32;
+        for &(x0, x1) in &row_spans {
+            if x0 > cursor {
+                let slice = &mut row[(cursor as usize) * 4..(x0 as usize) * 4];
+                for px_bytes in slice.as_chunks_mut::<4>().0 {
+                    tint_pixel(&mut px_bytes[..3], theme);
+                }
+            }
+            cursor = cursor.max(x1);
+        }
+        if cursor < w {
+            let slice = &mut row[(cursor as usize) * 4..(w as usize) * 4];
+            for px_bytes in slice.as_chunks_mut::<4>().0 {
+                tint_pixel(&mut px_bytes[..3], theme);
+            }
         }
     }
 }
