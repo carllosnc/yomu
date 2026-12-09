@@ -1,4 +1,4 @@
-//! Mouse drag panning and Alt+Click region zoom for [`ImageReaderView`].
+//! Mouse drag panning and Ctrl+Click region zoom for [`ImageReaderView`].
 
 use std::time::Instant;
 
@@ -16,6 +16,7 @@ use crate::views::reader_image_scroll::{
 
 #[derive(Debug, Clone, Copy)]
 pub(super) struct PanDragState {
+    button: MouseButton,
     start_pos: Point<Pixels>,
     start_offset: Point<Pixels>,
 }
@@ -77,15 +78,16 @@ impl ImageReaderView {
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if ev.modifiers.alt {
-            self.zoom_to_click(ev.position, cx);
-            return;
-        }
-        if !ev.modifiers.control && !ev.modifiers.platform {
+        let is_pdf = self.source.as_ref().is_some_and(|s| s.is_pdf());
+        let allow_left_pan = !is_pdf || ev.modifiers.control || ev.modifiers.platform;
+        let can_pan =
+            ev.button == MouseButton::Middle || (ev.button == MouseButton::Left && allow_left_pan);
+        if !can_pan {
             return;
         }
         self.anims.scroll = None;
         self.pan_drag = Some(PanDragState {
+            button: ev.button,
             start_pos: ev.position,
             start_offset: self.scroll_handle.offset(),
         });
@@ -101,7 +103,7 @@ impl ImageReaderView {
         let Some(drag) = self.pan_drag else {
             return;
         };
-        if ev.pressed_button != Some(MouseButton::Left) {
+        if ev.pressed_button != Some(drag.button) {
             self.pan_drag = None;
             cx.notify();
             return;
@@ -118,8 +120,16 @@ impl ImageReaderView {
         cx.notify();
     }
 
-    pub(super) fn on_pan_end(&mut self, _: &MouseUpEvent, _: &mut Window, cx: &mut Context<Self>) {
-        if self.pan_drag.take().is_some() {
+    pub(super) fn on_pan_end(&mut self, ev: &MouseUpEvent, _: &mut Window, cx: &mut Context<Self>) {
+        if let Some(drag) = self.pan_drag.take() {
+            let is_ctrl_click = drag.button == MouseButton::Left
+                && (ev.modifiers.control || ev.modifiers.platform)
+                && f32::from(ev.position.x - drag.start_pos.x).abs() <= 4.0
+                && f32::from(ev.position.y - drag.start_pos.y).abs() <= 4.0;
+            if is_ctrl_click {
+                self.zoom_to_click(ev.position, cx);
+                return;
+            }
             cx.notify();
         }
     }
