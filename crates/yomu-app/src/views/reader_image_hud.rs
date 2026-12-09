@@ -1,16 +1,19 @@
 //! HUD toolbar, page box rendering, and quote modal launcher for [`ImageReaderView`].
 
 use gpui::{
-    Context, FontWeight, IntoElement, ObjectFit, ParentElement, SharedString, Styled, StyledImage,
-    div, img, prelude::FluentBuilder, px,
+    Context, FontWeight, IntoElement, ParentElement, SharedString, Styled, div,
+    prelude::FluentBuilder, px,
 };
-use yomu_core::{PageLayout, QuoteCardInput, QuoteLocation, ReadingDirection, ZoomMode};
+use yomu_core::{PageLayout, QuoteCardInput, QuoteLocation, ReadingDirection};
 use yomu_shared::ReaderTheme;
 
-use crate::assets::{ICON_ARROW_LEFT, ICON_ARROW_RIGHT, ICON_MINUS, ICON_PLUS};
-use crate::components::{hud_back_btn, hud_icon_btn, hud_pill_btn};
+use crate::assets::{
+    ICON_ARROW_LEFT, ICON_ARROW_RIGHT, ICON_BOOK, ICON_CONTINUOUS_SCROLL, ICON_CONTRAST,
+    ICON_MAXIMIZE, ICON_MINUS, ICON_MOON, ICON_PLUS, ICON_SINGLE_PAGE, ICON_SUN,
+};
+use crate::components::{hud_back_btn, hud_icon_btn, hud_pill_btn, hud_toggle_pill_btn};
 use crate::theme;
-use crate::views::page_source::{compute_page_draw_size, loading_page_placeholder, zoom_label};
+use crate::views::page_source::zoom_label;
 use crate::views::reader_image::{ImageReaderView, PdfThemeEvent, ReaderBackEvent};
 use crate::views::{quote_style_for_theme, spawn_quote_modal};
 
@@ -29,8 +32,22 @@ impl ImageReaderView {
         cx.notify();
     }
 
-    /// Page layout is fixed to single-page for now.
-    pub fn toggle_layout(&mut self, _cx: &mut Context<Self>) {}
+    /// Toggles between single-page and continuous vertical scroll layout.
+    pub fn toggle_layout(&mut self, cx: &mut Context<Self>) {
+        self.layout = match self.layout {
+            PageLayout::ContinuousScroll => {
+                self.reset_scroll();
+                PageLayout::SinglePage
+            }
+            PageLayout::SinglePage | PageLayout::DoublePage => PageLayout::ContinuousScroll,
+        };
+        if self.layout == PageLayout::ContinuousScroll {
+            self.scroll_to_page_continuous(self.current_page);
+            self.prefetch_around_current(cx);
+        }
+        self.emit_progress(cx);
+        cx.notify();
+    }
 
     /// Cycles the PDF reading theme (`Light` -> `Dark` -> `Sepia`) and re-renders cached pages.
     pub fn toggle_pdf_theme(&mut self, cx: &mut Context<Self>) {
@@ -44,6 +61,8 @@ impl ImageReaderView {
         };
         self.pages_cache.clear();
         self.in_flight.clear();
+        self.sidebar_thumbs.clear();
+        self.thumb_in_flight.clear();
         cx.emit(PdfThemeEvent(self.pdf_theme));
         self.prefetch_around_current(cx);
         cx.notify();
@@ -79,47 +98,21 @@ impl ImageReaderView {
         cx.notify();
     }
 
-    pub(super) fn render_page_box(
-        &mut self,
-        index: usize,
-        effective_zoom: ZoomMode,
-        cx: &mut Context<Self>,
-    ) -> (gpui::AnyElement, (f32, f32)) {
-        if let Some(render_img) = self.pages_cache.get(&index).cloned() {
-            let vp = self.viewport_size.get();
-            let (draw_w, draw_h) = compute_page_draw_size(&render_img, vp, effective_zoom);
-            let image_el = img(render_img)
-                .w(px(draw_w))
-                .h(px(draw_h))
-                .object_fit(ObjectFit::Contain);
-            let el = if self.is_pdf {
-                let overlay = self.pdf_selection.render_overlay(index, cx);
-                div()
-                    .relative()
-                    .w(px(draw_w))
-                    .h(px(draw_h))
-                    .child(image_el)
-                    .child(overlay)
-                    .into_any_element()
-            } else {
-                image_el.into_any_element()
-            };
-            (el, (draw_w, draw_h))
-        } else {
-            (loading_page_placeholder(index), (0.0, 0.0))
-        }
-    }
-
     pub(super) fn render_hud(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let page_counter = if self.total_pages == 0 {
             "0 / 0".to_string()
         } else {
             format!("{} / {}", self.current_page + 1, self.total_pages)
         };
-        let theme_label = match self.pdf_theme {
-            ReaderTheme::Light => "LIGHT",
-            ReaderTheme::Dark => "DARK",
-            ReaderTheme::Sepia => "SEPIA",
+        let (theme_label, theme_icon) = match self.pdf_theme {
+            ReaderTheme::Light => ("Light", ICON_SUN),
+            ReaderTheme::Dark => ("Dark", ICON_MOON),
+            ReaderTheme::Sepia => ("Sepia", ICON_CONTRAST),
+        };
+        let (layout_label, layout_icon) = match self.layout {
+            PageLayout::SinglePage => ("Single", ICON_SINGLE_PAGE),
+            PageLayout::DoublePage => ("Double", ICON_SINGLE_PAGE),
+            PageLayout::ContinuousScroll => ("Scroll", ICON_CONTINUOUS_SCROLL),
         };
 
         div()
@@ -136,16 +129,32 @@ impl ImageReaderView {
                 div()
                     .flex()
                     .items_center()
-                    .gap_3()
+                    .gap_2()
                     .child(hud_back_btn(
                         "reader-back",
                         self.strings.back_to_library,
                         cx.listener(|_, _, _, cx| cx.emit(ReaderBackEvent)),
                     ))
+                    .child(hud_divider())
+                    .child(hud_toggle_pill_btn(
+                        "pages-sidebar-btn",
+                        "Pages",
+                        Some(ICON_BOOK),
+                        self.show_pages_sidebar,
+                        cx.listener(|this, _, _, cx| this.toggle_pages_sidebar(cx)),
+                    )),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .px_4()
+                    .flex()
+                    .justify_center()
                     .child(
                         div()
                             .text_sm()
-                            .font_weight(FontWeight::SEMIBOLD)
+                            .font_weight(FontWeight::NORMAL)
                             .text_color(theme::text_primary())
                             .truncate()
                             .child(SharedString::from(self.title.clone())),
@@ -173,14 +182,25 @@ impl ImageReaderView {
                         ICON_ARROW_RIGHT,
                         cx.listener(|this, _, _, cx| this.next_page(cx)),
                     ))
-                    .when_some(self.is_pdf.then_some(theme_label), |row, label| {
-                        row.child(hud_pill_btn(
-                            "pdf-theme-btn",
-                            label,
-                            None,
-                            cx.listener(|this, _, _, cx| this.toggle_pdf_theme(cx)),
-                        ))
-                    })
+                    .child(hud_divider())
+                    .child(hud_pill_btn(
+                        "layout-mode-btn",
+                        layout_label,
+                        Some(layout_icon),
+                        cx.listener(|this, _, _, cx| this.toggle_layout(cx)),
+                    ))
+                    .when_some(
+                        self.is_pdf.then_some((theme_label, theme_icon)),
+                        |row, (label, icon_path)| {
+                            row.child(hud_pill_btn(
+                                "pdf-theme-btn",
+                                label,
+                                Some(icon_path),
+                                cx.listener(|this, _, _, cx| this.toggle_pdf_theme(cx)),
+                            ))
+                        },
+                    )
+                    .child(hud_divider())
                     .child(hud_icon_btn(
                         "zoom-out-btn",
                         ICON_MINUS,
@@ -189,7 +209,7 @@ impl ImageReaderView {
                     .child(hud_pill_btn(
                         "zoom-mode-btn",
                         zoom_label(self.zoom),
-                        None,
+                        Some(ICON_MAXIMIZE),
                         cx.listener(|this, _, _, cx| this.cycle_zoom_mode(cx)),
                     ))
                     .child(hud_icon_btn(
@@ -199,6 +219,14 @@ impl ImageReaderView {
                     )),
             )
     }
+}
+
+fn hud_divider() -> impl IntoElement {
+    div()
+        .w(px(1.0))
+        .h(px(16.0))
+        .mx_1()
+        .bg(theme::border_subtle())
 }
 
 #[cfg(test)]
