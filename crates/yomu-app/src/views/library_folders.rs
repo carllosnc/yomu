@@ -29,9 +29,10 @@ impl LibraryView {
         self.expanded.retain(|p| p != root && !p.starts_with(root));
         if matches!(&self.filter, LibraryFilter::Category(cat) if cat == root || cat.starts_with(root))
         {
-            self.filter = LibraryFilter::All;
+            self.set_filter(LibraryFilter::All);
             self.selected_index = None;
         }
+        self.invalidate_visible();
         cx.notify();
     }
 
@@ -68,6 +69,7 @@ impl LibraryView {
                     } else {
                         view.tree.roots.retain(|r| r.path != root_path);
                     }
+                    view.invalidate_visible();
                     view.reset_filter_if_missing();
                     view.schedule_missing_covers(cx);
                 }
@@ -107,6 +109,7 @@ impl LibraryView {
                         view.expanded.insert(root.path.clone());
                     }
                     view.tree = tree;
+                    view.invalidate_visible();
                     view.reset_filter_if_missing();
                     view.schedule_missing_covers(cx);
                 }
@@ -131,9 +134,7 @@ impl LibraryView {
     fn clear_item_caches(&mut self, keys: &[String]) {
         for key in keys {
             self.covers.remove(key);
-            self.covers_in_flight.remove(key);
             self.page_counts.remove(key);
-            self.page_counts_in_flight.remove(key);
         }
     }
 
@@ -145,7 +146,7 @@ impl LibraryView {
                 .iter()
                 .any(|r| find_category(r, cat).is_some())
         {
-            self.filter = LibraryFilter::All;
+            self.set_filter(LibraryFilter::All);
             self.selected_index = None;
         }
     }
