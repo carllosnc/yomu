@@ -218,3 +218,12 @@ where
 {
     hud_pill_btn(id, label, Some(ICON_ARROW_LEFT), on_click)
 }
+
+/// Renders a subtle vertical separator between HUD control groups.
+pub fn hud_divider() -> impl IntoElement {
+    div()
+        .w(px(1.0))
+        .h(px(16.0))
+        .mx_1()
+        .bg(theme::border_subtle())
+}
