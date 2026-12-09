@@ -4,8 +4,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use gpui::{
-    App, ClipboardItem, Context, EventEmitter, FocusHandle, Focusable, FontWeight,
-    InteractiveElement, IntoElement, KeyDownEvent, MouseButton, ParentElement, Render, RenderImage,
+    App, Context, EventEmitter, FocusHandle, Focusable, FontWeight, InteractiveElement,
+    IntoElement, KeyDownEvent, MouseButton, ParentElement, Render, RenderImage,
     StatefulInteractiveElement, Styled, Task, Window, div, px, rgba,
 };
 use tracing::warn;
@@ -16,8 +16,9 @@ use crate::actions::BackToLibrary;
 use crate::assets::quote_fonts;
 use crate::theme;
 use crate::views::quote_modal_export::{
-    absorb_reader_actions, card_to_render_image, default_export_dir, modal_btn, render_preview_box,
-    render_status, style_pill, suggested_png_filename, write_card_png,
+    absorb_reader_actions, card_to_render_image, default_export_dir, encode_clipboard_payload,
+    modal_btn, modal_icon_btn, render_preset_pills, render_preview_box, render_status,
+    suggested_png_filename, write_card_png, write_clipboard_payload,
 };
 
 const SAVED_NOTICE_DURATION: Duration = Duration::from_secs(3);
@@ -25,6 +26,12 @@ const SAVED_NOTICE_DURATION: Duration = Duration::from_secs(3);
 /// Emitted when the user closes the quote preview modal.
 #[derive(Debug, Clone, Copy)]
 pub struct QuoteModalCloseEvent;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum FeedbackTarget {
+    Copied,
+    Saved,
+}
 
 /// Modal view that previews a rendered quote card and exports it as PNG or clipboard image.
 pub struct QuoteModal {
@@ -34,7 +41,7 @@ pub struct QuoteModal {
     preview: Option<Arc<RenderImage>>,
     rendering: bool,
     saving: bool,
-    saved_notice: bool,
+    feedback: Option<FeedbackTarget>,
     error: Option<String>,
     render_generation: u64,
     saved_notice_task: Option<Task<()>>,
@@ -60,7 +67,7 @@ impl QuoteModal {
             preview: None,
             rendering: false,
             saving: false,
-            saved_notice: false,
+            feedback: None,
             error: None,
             render_generation: 0,
             saved_notice_task: None,
@@ -77,7 +84,7 @@ impl QuoteModal {
             return;
         }
         self.input.style = style;
-        self.saved_notice = false;
+        self.feedback = None;
         self.saved_notice_task = None;
         self.start_render(cx);
         cx.notify();
@@ -146,7 +153,7 @@ impl QuoteModal {
 
         self.saving = true;
         self.error = None;
-        self.saved_notice = false;
+        self.feedback = None;
         self.saved_notice_task = None;
         cx.notify();
 
@@ -192,7 +199,7 @@ impl QuoteModal {
                 match write_res {
                     Ok(()) => {
                         view.error = None;
-                        view.show_saved_notice(cx);
+                        view.show_feedback(FeedbackTarget::Saved, cx);
                     }
                     Err(err) => {
                         warn!(error = %err, "Failed to export quote card PNG");
@@ -216,18 +223,17 @@ impl QuoteModal {
 
         cx.spawn(async move |this, cx| {
             let encoded = executor
-                .spawn(async move { card.encode_png().map_err(|err| err.to_string()) })
+                .spawn(async move { encode_clipboard_payload(&card) })
                 .await;
 
             let _ = this.update(cx, |view, cx| {
-                match encoded {
-                    Ok(png_bytes) => {
-                        let clip_img = gpui::Image::from_bytes(gpui::ImageFormat::Png, png_bytes);
-                        cx.write_to_clipboard(ClipboardItem::new_image(&clip_img));
+                match encoded.and_then(|payload| write_clipboard_payload(payload, cx)) {
+                    Ok(()) => {
                         view.error = None;
+                        view.show_feedback(FeedbackTarget::Copied, cx);
                     }
                     Err(err) => {
-                        warn!(error = %err, "Failed to encode quote card for clipboard");
+                        warn!(error = %err, "Failed to copy quote card to clipboard");
                         view.error = Some(err);
                     }
                 }
@@ -237,13 +243,13 @@ impl QuoteModal {
         .detach();
     }
 
-    fn show_saved_notice(&mut self, cx: &mut Context<Self>) {
-        self.saved_notice = true;
+    fn show_feedback(&mut self, target: FeedbackTarget, cx: &mut Context<Self>) {
+        self.feedback = Some(target);
         let executor = cx.background_executor().clone();
         self.saved_notice_task = Some(cx.spawn(async move |this, cx| {
             executor.timer(SAVED_NOTICE_DURATION).await;
             let _ = this.update(cx, |view, cx| {
-                view.saved_notice = false;
+                view.feedback = None;
                 view.saved_notice_task = None;
                 cx.notify();
             });
@@ -274,74 +280,60 @@ impl Render for QuoteModal {
                     .text_color(theme::text_primary())
                     .child(s.quote_card_title),
             )
-            .child(modal_btn(
+            .child(modal_icon_btn(
                 "quote-modal-close",
-                s.close_label,
-                false,
-                true,
+                crate::assets::ICON_X,
                 cx.listener(|this, _, _, cx| this.close(cx)),
             ));
 
-        let preset_items = [
-            (
-                "quote-style-light",
-                s.quote_style_light,
-                QuoteCardStyle::Light,
-            ),
-            ("quote-style-dark", s.quote_style_dark, QuoteCardStyle::Dark),
-            (
-                "quote-style-sepia",
-                s.quote_style_sepia,
-                QuoteCardStyle::Sepia,
-            ),
-        ];
-        let mut preset_pills = Vec::with_capacity(preset_items.len());
-        for (id, label, style) in preset_items {
-            preset_pills.push(style_pill(id, label, style, self.input.style == style, cx));
-        }
         let presets = div()
             .flex()
             .items_center()
             .justify_center()
             .gap_2()
-            .children(preset_pills);
+            .children(render_preset_pills(
+                self.input.style,
+                s.quote_style_light,
+                s.quote_style_dark,
+                s.quote_style_sepia,
+                cx,
+            ));
 
-        let status_el = render_status(self.saved_notice, s.quote_saved, self.error.as_deref());
-        let footer = div()
-            .w_full()
+        let buttons = div()
             .flex()
             .items_center()
-            .justify_between()
-            .gap_3()
-            .child(div().flex_1().min_w_0().child(status_el))
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .child(modal_btn(
-                        "quote-copy-image",
-                        s.copy_image,
-                        false,
-                        ready,
-                        cx.listener(|this, _, _, cx| this.copy_image(cx)),
-                    ))
-                    .child(modal_btn(
-                        "quote-save-png",
-                        s.save_png,
-                        true,
-                        can_save,
-                        cx.listener(|this, _, _, cx| this.save_png(cx)),
-                    )),
-            );
+            .justify_center()
+            .gap_2()
+            .child(modal_btn(
+                "quote-copy-image",
+                s.copy_image,
+                crate::assets::ICON_COPY,
+                ready,
+                self.feedback == Some(FeedbackTarget::Copied),
+                cx.listener(|this, _, _, cx| this.copy_image(cx)),
+            ))
+            .child(modal_btn(
+                "quote-save-png",
+                s.save_png,
+                crate::assets::ICON_DOWNLOAD,
+                can_save,
+                self.feedback == Some(FeedbackTarget::Saved),
+                cx.listener(|this, _, _, cx| this.save_png(cx)),
+            ));
+
+        let mut footer = div().w_full().flex().flex_col().items_center().gap_2();
+        if self.error.is_some() {
+            footer = footer.child(render_status(self.error.as_deref()));
+        }
+        let footer = footer.child(buttons);
 
         let card = div()
             .id("quote-modal-card")
-            .w(px(460.0))
+            .w(px(560.0))
             .max_w_full()
             .max_h_full()
             .overflow_y_scroll()
-            .p_5()
+            .p_6()
             .rounded(theme::radius_lg())
             .bg(theme::surface_low())
             .border_1()
