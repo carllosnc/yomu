@@ -21,14 +21,15 @@ use tracing::{error, warn};
 use yomu_shared::{AppSettings, ProgressMap, ProgressStore, SettingsStore, Strings, item_key};
 
 use crate::actions::{
-    BackToLibrary, CopySelection, NextPage, PrevPage, QuitApp, ResetZoom, ScrollDown, ScrollUp,
-    ToggleDirection, ToggleFullscreen, ToggleLanguage, ToggleLayout, ZoomIn, ZoomOut,
+    ActivateSelected, BackToLibrary, CopySelection, NextFolder, NextPage, PrevFolder, PrevPage,
+    QuitApp, ResetZoom, ScrollDown, ScrollUp, ToggleDirection, ToggleFullscreen, ToggleLanguage,
+    ToggleLayout, ZoomIn, ZoomOut,
 };
 use crate::assets::{UI_FONT_FAMILY, YomuAssets};
 use crate::cover_cache::CoverCache;
 use crate::views::{
     AddRootEvent, LibraryView, OpenItemEvent, PdfThemeEvent, ProgressSavedEvent, ReaderBackEvent,
-    ReaderPrefsEvent, ReaderView,
+    ReaderPrefsEvent, ReaderView, ReloadAllEvent, RemoveRootEvent,
 };
 
 const BOUNDS_SAVE_DEBOUNCE: Duration = Duration::from_millis(350);
@@ -98,6 +99,22 @@ impl YomuApp {
                 this.library_view
                     .update(cx, |lib, cx| lib.scan_libraries(roots, cx));
             }
+        })
+        .detach();
+
+        cx.subscribe(&library_view, |this, _, ev: &RemoveRootEvent, cx| {
+            this.settings.library_roots.retain(|r| r != &ev.root);
+            this.schedule_settings_save(cx);
+            let root = ev.root.clone();
+            this.library_view
+                .update(cx, |lib, cx| lib.remove_root(&root, cx));
+        })
+        .detach();
+
+        cx.subscribe(&library_view, |this, _, _: &ReloadAllEvent, cx| {
+            let roots = this.settings.library_roots.clone();
+            this.library_view
+                .update(cx, |lib, cx| lib.reload_libraries(roots, cx));
         })
         .detach();
 
@@ -199,12 +216,15 @@ impl YomuApp {
     }
 
     fn on_back(&mut self, _: &BackToLibrary, _: &mut Window, cx: &mut Context<Self>) {
-        if let Some(reader) = &self.reader_view
-            && reader.update(cx, |r, cx| r.dismiss_overlay_if_open(cx))
-        {
-            return;
+        if let Some(reader) = &self.reader_view {
+            if reader.update(cx, |r, cx| r.dismiss_overlay_if_open(cx)) {
+                return;
+            }
+            self.close_reader(cx);
+        } else {
+            self.library_view
+                .update(cx, |lib, cx| lib.dismiss_context_menu(cx));
         }
-        self.close_reader(cx);
     }
 
     fn on_toggle_fullscreen(
@@ -228,12 +248,18 @@ impl YomuApp {
     fn on_next_page(&mut self, _: &NextPage, _: &mut Window, cx: &mut Context<Self>) {
         if let Some(reader) = &self.reader_view {
             reader.update(cx, |r, cx| r.next_page(cx));
+        } else {
+            self.library_view
+                .update(cx, |lib, cx| lib.move_selection(1, 0, cx));
         }
     }
 
     fn on_prev_page(&mut self, _: &PrevPage, _: &mut Window, cx: &mut Context<Self>) {
         if let Some(reader) = &self.reader_view {
             reader.update(cx, |r, cx| r.prev_page(cx));
+        } else {
+            self.library_view
+                .update(cx, |lib, cx| lib.move_selection(-1, 0, cx));
         }
     }
 
@@ -276,12 +302,44 @@ impl YomuApp {
     fn on_scroll_up(&mut self, _: &ScrollUp, _: &mut Window, cx: &mut Context<Self>) {
         if let Some(reader) = &self.reader_view {
             reader.update(cx, |r, cx| r.scroll_by(72.0, cx));
+        } else {
+            self.library_view
+                .update(cx, |lib, cx| lib.move_selection(0, -1, cx));
         }
     }
 
     fn on_scroll_down(&mut self, _: &ScrollDown, _: &mut Window, cx: &mut Context<Self>) {
         if let Some(reader) = &self.reader_view {
             reader.update(cx, |r, cx| r.scroll_by(-72.0, cx));
+        } else {
+            self.library_view
+                .update(cx, |lib, cx| lib.move_selection(0, 1, cx));
+        }
+    }
+
+    fn on_activate_selected(
+        &mut self,
+        _: &ActivateSelected,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.reader_view.is_none() {
+            self.library_view
+                .update(cx, |lib, cx| lib.open_selected(cx));
+        }
+    }
+
+    fn on_next_folder(&mut self, _: &NextFolder, _: &mut Window, cx: &mut Context<Self>) {
+        if self.reader_view.is_none() {
+            self.library_view
+                .update(cx, |lib, cx| lib.cycle_folder(1, cx));
+        }
+    }
+
+    fn on_prev_folder(&mut self, _: &PrevFolder, _: &mut Window, cx: &mut Context<Self>) {
+        if self.reader_view.is_none() {
+            self.library_view
+                .update(cx, |lib, cx| lib.cycle_folder(-1, cx));
         }
     }
 }
@@ -325,6 +383,9 @@ impl Render for YomuApp {
             .on_action(cx.listener(Self::on_copy_selection))
             .on_action(cx.listener(Self::on_scroll_up))
             .on_action(cx.listener(Self::on_scroll_down))
+            .on_action(cx.listener(Self::on_activate_selected))
+            .on_action(cx.listener(Self::on_next_folder))
+            .on_action(cx.listener(Self::on_prev_folder))
             .size_full()
             .bg(theme::bg_oled_black())
             .text_color(theme::text_primary())
