@@ -1,18 +1,20 @@
 //! Text-based reader view for `.epub`, `.txt`, and `.md` books.
 
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use gpui::{
-    ClipboardItem, Context, EventEmitter, InteractiveElement, IntoElement, MouseButton,
-    ParentElement, Render, SharedString, StatefulInteractiveElement, Styled, Window, div, px,
+    ClipboardItem, Context, EventEmitter, InteractiveElement, IntoElement, ParentElement, Render,
+    RenderImage, ScrollHandle, SharedString, Styled, Window, div,
 };
 use yomu_core::{Chapter, LibraryItem, TextBookReader, TocEntry};
 use yomu_shared::{AppSettings, ReaderTheme, ReadingPosition, ReadingProgress, Strings};
 
-use crate::theme::ReaderColors;
+use crate::theme::{self, ReaderColors};
 use crate::views::reader_image::ReaderBackEvent;
+use crate::views::reader_text_images::decode_chapter_images;
 use crate::views::reader_text_selection::TextSelectionState;
 use crate::views::{QuoteOverlayState, render_quote_overlays};
 
@@ -43,13 +45,22 @@ pub struct TextReaderView {
     pub(super) chapter_index: usize,
     pub(super) chapter_count: usize,
     pub(super) chapter: Option<Chapter>,
+    pub(super) chapter_images: HashMap<String, Arc<RenderImage>>,
     pub(super) show_toc: bool,
-    font_size: f32,
-    line_height: f32,
+    pub(super) toc_scroll_handle: ScrollHandle,
+    pub(super) last_scrolled_toc_idx: Option<usize>,
+    pub(super) font_size: f32,
+    pub(super) line_height: f32,
     pub(super) reader_theme: ReaderTheme,
     error: Option<String>,
     pub(super) strings: Strings,
-    selection: TextSelectionState,
+    pub(super) page_index: usize,
+    pub(super) page_count: usize,
+    pub(super) pending_last_page: bool,
+    pub(super) pending_anchor: Option<String>,
+    pub(super) active_toc_override: Option<usize>,
+    pub(super) current_page_first_block: usize,
+    pub(super) selection: TextSelectionState,
     pub(super) quote_overlay: QuoteOverlayState,
 }
 
@@ -83,12 +94,21 @@ impl TextReaderView {
             chapter_index: initial_chapter,
             chapter_count: 0,
             chapter: None,
+            chapter_images: HashMap::new(),
             show_toc: false,
+            toc_scroll_handle: ScrollHandle::new(),
+            last_scrolled_toc_idx: None,
             font_size: settings.reader_font_size,
             line_height: settings.reader_line_height,
             reader_theme: settings.reader_theme,
             error: None,
             strings,
+            page_index: 0,
+            page_count: 1,
+            pending_last_page: false,
+            pending_anchor: None,
+            active_toc_override: None,
+            current_page_first_block: 0,
             selection: TextSelectionState::default(),
             quote_overlay: QuoteOverlayState::new(cx),
         };
@@ -127,9 +147,42 @@ impl TextReaderView {
         view
     }
 
+    /// Moves to the next page, advancing to the next chapter at the end of the current one.
+    pub fn next_page(&mut self, cx: &mut Context<Self>) {
+        self.pending_anchor = None;
+        self.active_toc_override = None;
+        if self.page_index + 1 < self.page_count {
+            self.page_index += 1;
+            self.selection.clear();
+            self.quote_overlay.context_menu_pos = None;
+            cx.notify();
+        } else if self.chapter_index + 1 < self.chapter_count {
+            self.pending_last_page = false;
+            self.load_chapter(self.chapter_index + 1, cx);
+        }
+    }
+
+    /// Moves to the previous page, returning to the previous chapter's last page at page 0.
+    pub fn prev_page(&mut self, cx: &mut Context<Self>) {
+        self.pending_anchor = None;
+        self.active_toc_override = None;
+        if self.page_index > 0 {
+            self.page_index -= 1;
+            self.selection.clear();
+            self.quote_overlay.context_menu_pos = None;
+            cx.notify();
+        } else if self.chapter_index > 0 {
+            self.pending_last_page = true;
+            self.load_chapter(self.chapter_index - 1, cx);
+        }
+    }
+
     /// Moves to the next chapter.
     pub fn next_chapter(&mut self, cx: &mut Context<Self>) {
         if self.chapter_index + 1 < self.chapter_count {
+            self.pending_last_page = false;
+            self.pending_anchor = None;
+            self.active_toc_override = None;
             self.load_chapter(self.chapter_index + 1, cx);
         }
     }
@@ -137,7 +190,30 @@ impl TextReaderView {
     /// Moves to the previous chapter.
     pub fn prev_chapter(&mut self, cx: &mut Context<Self>) {
         if self.chapter_index > 0 {
+            self.pending_last_page = false;
+            self.pending_anchor = None;
+            self.active_toc_override = None;
             self.load_chapter(self.chapter_index - 1, cx);
+        }
+    }
+
+    pub(super) fn navigate_to_toc_entry(&mut self, toc_idx: usize, cx: &mut Context<Self>) {
+        let Some(entry) = self.toc.get(toc_idx).cloned() else {
+            return;
+        };
+        self.pending_last_page = false;
+        self.pending_anchor = entry.fragment;
+        self.active_toc_override = Some(toc_idx);
+        self.selection.clear();
+        self.quote_overlay.context_menu_pos = None;
+
+        if entry.chapter_index == self.chapter_index {
+            if self.pending_anchor.is_none() {
+                self.page_index = 0;
+            }
+            cx.notify();
+        } else {
+            self.load_chapter(entry.chapter_index, cx);
         }
     }
 
@@ -191,15 +267,29 @@ impl TextReaderView {
             return;
         };
         self.chapter_index = index;
+        self.page_index = 0;
+        self.page_count = 1;
+        self.error = None;
+        self.chapter_images.clear();
         self.selection.clear();
         self.quote_overlay.context_menu_pos = None;
         let executor = cx.background_executor().clone();
         cx.spawn(async move |this, cx| {
-            let res = executor.spawn(async move { reader.chapter(index) }).await;
+            let res = executor
+                .spawn(async move {
+                    let ch = reader.chapter(index)?;
+                    let imgs = decode_chapter_images(&reader, &ch.blocks);
+                    Ok::<_, yomu_core::YomuError>((ch, imgs))
+                })
+                .await;
             let _ = this.update(cx, |view, cx| {
+                if view.chapter_index != index {
+                    return;
+                }
                 match res {
-                    Ok(ch) => {
+                    Ok((ch, imgs)) => {
                         view.selection.set_blocks(&ch.blocks);
+                        view.chapter_images = imgs;
                         view.chapter = Some(ch);
                         view.emit_progress(cx);
                     }
@@ -238,9 +328,6 @@ impl TextReaderView {
 impl Render for TextReaderView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = ReaderColors::for_theme(self.reader_theme);
-        let hud = self.render_hud(&colors, cx);
-        let toc_drawer = self.render_toc_drawer(&colors, cx);
-
         let content = if let Some(err) = &self.error {
             div()
                 .flex_1()
@@ -248,80 +335,11 @@ impl Render for TextReaderView {
                 .items_center()
                 .justify_center()
                 .text_sm()
-                .text_color(colors.muted)
+                .text_color(theme::text_muted())
                 .child(SharedString::from(err.clone()))
                 .into_any_element()
-        } else if let Some(ch) = &self.chapter {
-            self.selection.begin_frame_layout();
-            let blocks = ch.blocks.iter().enumerate().map(|(idx, block)| {
-                self.selection
-                    .render_block(idx, block, self.font_size, self.line_height, &colors)
-            });
-
-            div()
-                .id("text-scroll")
-                .flex_1()
-                .h_full()
-                .overflow_y_scroll()
-                .cursor_text()
-                .on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(|this, ev: &gpui::MouseDownEvent, _, cx| {
-                        this.quote_overlay.context_menu_pos = None;
-                        if this.selection.handle_mouse_down(ev.position) {
-                            cx.notify();
-                        }
-                    }),
-                )
-                .on_mouse_down(
-                    MouseButton::Right,
-                    cx.listener(|this, ev: &gpui::MouseDownEvent, _, cx| {
-                        if this.quote_overlay.modal.is_none()
-                            && this
-                                .selection
-                                .selected_text()
-                                .is_some_and(|t| !t.trim().is_empty())
-                        {
-                            this.quote_overlay.context_menu_pos = Some(ev.position);
-                            cx.notify();
-                        }
-                    }),
-                )
-                .on_mouse_move(cx.listener(|this, ev: &gpui::MouseMoveEvent, _, cx| {
-                    let left_pressed = ev.pressed_button == Some(MouseButton::Left);
-                    if this.selection.handle_mouse_move(ev.position, left_pressed) {
-                        cx.notify();
-                    }
-                }))
-                .on_mouse_up(
-                    MouseButton::Left,
-                    cx.listener(|this, ev: &gpui::MouseUpEvent, _, cx| {
-                        if this.selection.handle_mouse_up(ev.position) {
-                            cx.notify();
-                        }
-                    }),
-                )
-                .on_mouse_up_out(
-                    MouseButton::Left,
-                    cx.listener(|this, ev: &gpui::MouseUpEvent, _, cx| {
-                        if this.selection.handle_mouse_up(ev.position) {
-                            cx.notify();
-                        }
-                    }),
-                )
-                .flex()
-                .justify_center()
-                .px_8()
-                .py_6()
-                .child(
-                    div()
-                        .w_full()
-                        .max_w(px(720.0))
-                        .flex()
-                        .flex_col()
-                        .children(blocks),
-                )
-                .into_any_element()
+        } else if self.chapter.is_some() {
+            self.render_paginated_page(window, &colors, cx)
         } else {
             div()
                 .flex_1()
@@ -329,10 +347,13 @@ impl Render for TextReaderView {
                 .items_center()
                 .justify_center()
                 .text_sm()
-                .text_color(colors.muted)
+                .text_color(theme::text_muted())
                 .child("Loading...")
                 .into_any_element()
         };
+
+        let hud = self.render_hud(cx);
+        let toc_drawer = self.render_toc_drawer(cx);
 
         let (menu_el, modal_el) = render_quote_overlays(
             &mut self.quote_overlay,
@@ -350,7 +371,7 @@ impl Render for TextReaderView {
             .size_full()
             .flex()
             .flex_col()
-            .bg(colors.bg)
+            .bg(theme::bg_base())
             .child(hud)
             .child(
                 div()
@@ -392,6 +413,7 @@ mod tests {
             reader.chapter = Some(Chapter {
                 title: "Book IV".into(),
                 blocks: Vec::new(),
+                anchors: HashMap::new(),
             });
             reader
                 .selection
