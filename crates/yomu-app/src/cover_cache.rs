@@ -40,6 +40,48 @@ impl CoverCache {
         self.dir.join(format!("{hex}.png"))
     }
 
+    /// Removes cached thumbnail and page count files for `item_key`, if present.
+    pub fn invalidate(&self, item_key: &str) {
+        let thumb_path = self.cached_path(item_key);
+        let pages_path = thumb_path.with_extension("pages");
+        let _ = fs::remove_file(thumb_path);
+        let _ = fs::remove_file(pages_path);
+    }
+
+    /// Returns the cached page count for `item_key`, if already stored on disk.
+    pub fn cached_page_count(&self, item_key: &str) -> Option<usize> {
+        let path = self.cached_path(item_key).with_extension("pages");
+        fs::read_to_string(path).ok()?.trim().parse().ok()
+    }
+
+    /// Returns the cached page count or reads it from the media file and caches it.
+    pub fn get_or_fetch_page_count(
+        &self,
+        item_key: &str,
+        item_path: &Path,
+        format: MediaFormat,
+    ) -> Option<usize> {
+        if let Some(count) = self.cached_page_count(item_key) {
+            return Some(count);
+        }
+
+        let count = match format {
+            MediaFormat::Pdf => PdfReader::open(item_path).ok()?.page_count(),
+            MediaFormat::Cbz
+            | MediaFormat::Cbr
+            | MediaFormat::Cb7
+            | MediaFormat::Cbt
+            | MediaFormat::ImageFolder => ImageArchiveReader::open(item_path).ok()?.page_count(),
+            MediaFormat::Epub | MediaFormat::Txt | MediaFormat::Md => return None,
+        };
+
+        if fs::create_dir_all(&self.dir).is_ok() {
+            let path = self.cached_path(item_key).with_extension("pages");
+            let _ = fs::write(path, count.to_string());
+        }
+        Some(count)
+    }
+
     /// Returns the cached thumbnail path if present, or extracts and resizes the cover.
     pub fn get_or_generate(
         &self,
@@ -136,6 +178,11 @@ mod tests {
 
         let dims = image::image_dimensions(&thumb).expect("read dims");
         assert!(dims.0 <= 320);
+
+        fs::write(thumb.with_extension("pages"), "5").expect("write pages");
+        cache.invalidate(key);
+        assert!(!thumb.exists());
+        assert!(cache.cached_page_count(key).is_none());
     }
 
     #[test]
