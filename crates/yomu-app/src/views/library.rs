@@ -5,17 +5,19 @@ use std::path::PathBuf;
 
 use gpui::{
     Context, EventEmitter, FontWeight, InteractiveElement, IntoElement, ParentElement,
-    PathPromptOptions, Render, SharedString, StatefulInteractiveElement, Styled, Window, div, px,
+    PathPromptOptions, Pixels, Point, Render, ScrollHandle, SharedString,
+    StatefulInteractiveElement, Styled, Task, Window, div, px,
 };
-use yomu_core::{CategoryNode, LibraryItem, LibraryScanner, LibraryTree};
+use yomu_core::{LibraryItem, LibraryScanner, LibraryTree, MediaFormat};
 use yomu_shared::{ProgressMap, Strings, item_key};
 
-use crate::assets::{
-    ICON_BOOK, ICON_CHEVRON_DOWN, ICON_CHEVRON_RIGHT, ICON_FOLDER, ICON_PLUS, icon,
+use crate::assets::{ICON_BOOK, ICON_PLUS, icon};
+use crate::components::{
+    BOOK_CARD_WIDTH, ButtonVariant, action_button, book_card, responsive_grid_metrics,
 };
-use crate::components::{ButtonVariant, action_button, book_card};
 use crate::cover_cache::CoverCache;
 use crate::theme;
+use crate::views::reader_anims::ScrollAnim;
 use crate::views::{collect_node_items, find_category};
 
 /// Emitted when the user clicks an item to open it in the reader.
@@ -34,28 +36,54 @@ pub struct AddRootEvent {
     pub root: PathBuf,
 }
 
+/// Emitted when the user removes a configured library root folder.
+#[derive(Debug, Clone)]
+pub struct RemoveRootEvent {
+    /// Removed root directory path.
+    pub root: PathBuf,
+}
+
+/// Emitted when the user requests reloading all configured library folders.
+#[derive(Debug, Clone, Copy)]
+pub struct ReloadAllEvent;
+
+#[derive(Debug, Clone)]
+pub(super) struct FolderContextMenu {
+    pub(super) position: Point<Pixels>,
+    pub(super) root_path: PathBuf,
+    pub(super) is_root: bool,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
-enum LibraryFilter {
+pub(super) enum LibraryFilter {
     All,
-    Recent,
     Category(PathBuf),
 }
 
 /// Library browser displaying OS-folder categories and readable items.
 pub struct LibraryView {
-    tree: LibraryTree,
-    progress: ProgressMap,
-    cover_cache: CoverCache,
-    covers: HashMap<String, PathBuf>,
-    covers_in_flight: HashSet<String>,
-    expanded: HashSet<PathBuf>,
-    filter: LibraryFilter,
-    scanning: bool,
-    strings: Strings,
+    pub(super) tree: LibraryTree,
+    pub(super) progress: ProgressMap,
+    pub(super) cover_cache: CoverCache,
+    pub(super) covers: HashMap<String, PathBuf>,
+    pub(super) covers_in_flight: HashSet<String>,
+    pub(super) page_counts: HashMap<String, usize>,
+    pub(super) page_counts_in_flight: HashSet<String>,
+    pub(super) expanded: HashSet<PathBuf>,
+    pub(super) filter: LibraryFilter,
+    pub(super) selected_index: Option<usize>,
+    pub(super) grid_scroll_handle: ScrollHandle,
+    pub(super) grid_scroll_anim: Option<ScrollAnim>,
+    pub(super) grid_anim_task: Option<Task<()>>,
+    pub(super) scanning: bool,
+    pub(super) folder_context_menu: Option<FolderContextMenu>,
+    pub(super) strings: Strings,
 }
 
 impl EventEmitter<OpenItemEvent> for LibraryView {}
 impl EventEmitter<AddRootEvent> for LibraryView {}
+impl EventEmitter<RemoveRootEvent> for LibraryView {}
+impl EventEmitter<ReloadAllEvent> for LibraryView {}
 
 impl LibraryView {
     /// Creates a new [`LibraryView`] and triggers an initial scan if `roots` is non-empty.
@@ -72,9 +100,16 @@ impl LibraryView {
             cover_cache,
             covers: HashMap::new(),
             covers_in_flight: HashSet::new(),
+            page_counts: HashMap::new(),
+            page_counts_in_flight: HashSet::new(),
             expanded: HashSet::new(),
             filter: LibraryFilter::All,
+            selected_index: None,
+            grid_scroll_handle: ScrollHandle::new(),
+            grid_scroll_anim: None,
+            grid_anim_task: None,
             scanning: false,
+            folder_context_menu: None,
             strings,
         };
         if !roots.is_empty() {
@@ -120,42 +155,86 @@ impl LibraryView {
         .detach();
     }
 
-    fn schedule_missing_covers(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn schedule_missing_covers(&mut self, cx: &mut Context<Self>) {
         let items = self.all_items_with_roots();
         for (item, root) in items {
             let key = item_key(root.as_deref(), &item.path);
-            if self.covers.contains_key(&key) || self.covers_in_flight.contains(&key) {
-                continue;
-            }
-            let cached = self.cover_cache.cached_path(&key);
-            if cached.exists() {
-                self.covers.insert(key, cached);
-                continue;
-            }
-            self.covers_in_flight.insert(key.clone());
-            let cache = self.cover_cache.clone();
-            let path = item.path.clone();
-            let format = item.format;
-            let executor = cx.background_executor().clone();
 
-            cx.spawn(async move |this, cx| {
-                let generated = executor
-                    .spawn(async move { cache.get_or_generate(&key, &path, format) })
-                    .await;
-                if let Some(thumb_path) = generated {
-                    let _ = this.update(cx, |view, cx| {
-                        let key_ref = item_key(root.as_deref(), &item.path);
-                        view.covers_in_flight.remove(&key_ref);
-                        view.covers.insert(key_ref, thumb_path);
-                        cx.notify();
-                    });
+            if !self.covers.contains_key(&key) && !self.covers_in_flight.contains(&key) {
+                let cached = self.cover_cache.cached_path(&key);
+                if cached.exists() {
+                    self.covers.insert(key.clone(), cached);
+                } else {
+                    self.covers_in_flight.insert(key.clone());
+                    let cache = self.cover_cache.clone();
+                    let path = item.path.clone();
+                    let format = item.format;
+                    let key_for_task = key.clone();
+                    let key_for_done = key.clone();
+                    let executor = cx.background_executor().clone();
+
+                    cx.spawn(async move |this, cx| {
+                        let generated = executor
+                            .spawn(
+                                async move { cache.get_or_generate(&key_for_task, &path, format) },
+                            )
+                            .await;
+                        if let Some(thumb_path) = generated {
+                            let _ = this.update(cx, |view, cx| {
+                                view.covers_in_flight.remove(&key_for_done);
+                                view.covers.insert(key_for_done, thumb_path);
+                                cx.notify();
+                            });
+                        }
+                    })
+                    .detach();
                 }
-            })
-            .detach();
+            }
+
+            let is_paged = matches!(
+                item.format,
+                MediaFormat::Pdf
+                    | MediaFormat::Cbz
+                    | MediaFormat::Cbr
+                    | MediaFormat::Cb7
+                    | MediaFormat::Cbt
+                    | MediaFormat::ImageFolder
+            );
+            if is_paged
+                && !self.page_counts.contains_key(&key)
+                && !self.page_counts_in_flight.contains(&key)
+            {
+                if let Some(count) = self.cover_cache.cached_page_count(&key) {
+                    self.page_counts.insert(key, count);
+                } else {
+                    self.page_counts_in_flight.insert(key.clone());
+                    let cache = self.cover_cache.clone();
+                    let path = item.path.clone();
+                    let format = item.format;
+                    let key_for_task = key.clone();
+                    let executor = cx.background_executor().clone();
+
+                    cx.spawn(async move |this, cx| {
+                        let count = executor
+                            .spawn(async move {
+                                cache.get_or_fetch_page_count(&key_for_task, &path, format)
+                            })
+                            .await;
+                        let _ = this.update(cx, |view, cx| {
+                            view.page_counts_in_flight.remove(&key);
+                            if let Some(n) = count {
+                                view.page_counts.insert(key, n);
+                                cx.notify();
+                            }
+                        });
+                    })
+                    .detach();
+                }
+            }
         }
     }
 
-    fn prompt_add_folder(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn prompt_add_folder(&mut self, cx: &mut Context<Self>) {
         let rx = cx.prompt_for_paths(PathPromptOptions {
             files: false,
             directories: true,
@@ -174,7 +253,7 @@ impl LibraryView {
         .detach();
     }
 
-    fn all_items_with_roots(&self) -> Vec<(LibraryItem, Option<PathBuf>)> {
+    pub(super) fn all_items_with_roots(&self) -> Vec<(LibraryItem, Option<PathBuf>)> {
         let mut out = Vec::new();
         for root in &self.tree.roots {
             collect_node_items(root, &root.path, &mut out);
@@ -185,29 +264,6 @@ impl LibraryView {
     fn visible_items(&self) -> Vec<(LibraryItem, Option<PathBuf>)> {
         let mut items = match &self.filter {
             LibraryFilter::All => self.all_items_with_roots(),
-            LibraryFilter::Recent => {
-                let mut all = self.all_items_with_roots();
-                all.retain(|(item, root)| {
-                    let key = item_key(root.as_deref(), &item.path);
-                    self.progress.items.contains_key(&key)
-                });
-                all.sort_by(|(a, ra), (b, rb)| {
-                    let ta = self
-                        .progress
-                        .items
-                        .get(&item_key(ra.as_deref(), &a.path))
-                        .map(|p| p.last_opened_unix)
-                        .unwrap_or(0);
-                    let tb = self
-                        .progress
-                        .items
-                        .get(&item_key(rb.as_deref(), &b.path))
-                        .map(|p| p.last_opened_unix)
-                        .unwrap_or(0);
-                    tb.cmp(&ta)
-                });
-                all
-            }
             LibraryFilter::Category(cat_path) => {
                 let mut out = Vec::new();
                 for root in &self.tree.roots {
@@ -219,172 +275,67 @@ impl LibraryView {
                 out
             }
         };
-        if matches!(self.filter, LibraryFilter::All | LibraryFilter::Category(_)) {
-            items.sort_by(|(a, _), (b, _)| yomu_core::natural_cmp(&a.title, &b.title));
-        }
+        items.sort_by(|(a, _), (b, _)| yomu_core::natural_cmp(&a.title, &b.title));
         items
     }
 
-    fn render_category_node(
-        &self,
-        node: &CategoryNode,
-        depth: usize,
-        cx: &mut Context<Self>,
-    ) -> Vec<gpui::AnyElement> {
-        let mut rows = Vec::new();
-        let is_selected = self.filter == LibraryFilter::Category(node.path.clone());
-        let is_expanded = self.expanded.contains(&node.path);
-        let has_children = !node.subcategories.is_empty();
-        let path_for_select = node.path.clone();
-        let path_for_toggle = node.path.clone();
-        let name: SharedString = node.name.clone().into();
-        let indent = px((depth as f32) * 14.0 + 8.0);
+    /// Moves the keyboard selection in the library grid by `(dx, dy)` cells.
+    pub fn move_selection(&mut self, dx: isize, dy: isize, cx: &mut Context<Self>) {
+        let items = self.visible_items();
+        if items.is_empty() {
+            self.selected_index = None;
+            return;
+        }
 
-        let chevron = if has_children {
-            let icon_name = if is_expanded {
-                ICON_CHEVRON_DOWN
-            } else {
-                ICON_CHEVRON_RIGHT
-            };
-            div()
-                .id(SharedString::from(format!("chev-{}", node.path.display())))
-                .cursor_pointer()
-                .p_0p5()
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    if this.expanded.contains(&path_for_toggle) {
-                        this.expanded.remove(&path_for_toggle);
+        let bounds = self.grid_scroll_handle.bounds();
+        let view_w = f32::from(bounds.size.width);
+        let avail_w = (view_w - 40.0).max(BOOK_CARD_WIDTH);
+        let (cols, _, cover_h) = responsive_grid_metrics(avail_w);
+        let cols = cols as isize;
+
+        let next = match self.selected_index {
+            None => 0,
+            Some(idx) => {
+                let cur = idx.min(items.len() - 1) as isize;
+                let max_idx = items.len() as isize - 1;
+                if dy != 0 {
+                    let target = cur + dy * cols;
+                    if (0..=max_idx).contains(&target) {
+                        target as usize
                     } else {
-                        this.expanded.insert(path_for_toggle.clone());
+                        cur as usize
                     }
-                    cx.notify();
-                }))
-                .child(icon(icon_name, 13.0, theme::text_muted()))
-                .into_any_element()
-        } else {
-            div().w(px(14.0)).into_any_element()
+                } else {
+                    (cur + dx).clamp(0, max_idx) as usize
+                }
+            }
         };
 
-        let row = div()
-            .id(SharedString::from(format!("cat-{}", node.path.display())))
-            .cursor_pointer()
-            .flex()
-            .items_center()
-            .gap_1p5()
-            .pl(indent)
-            .pr_2()
-            .py_1p5()
-            .rounded(theme::radius_md())
-            .bg(if is_selected {
-                theme::surface_med()
-            } else {
-                gpui::transparent_black()
-            })
-            .hover(|s| s.bg(theme::surface_med()))
-            .on_click(cx.listener(move |this, _, _, cx| {
-                this.filter = LibraryFilter::Category(path_for_select.clone());
-                cx.notify();
-            }))
-            .child(chevron)
-            .child(icon(ICON_FOLDER, 14.0, theme::text_secondary()))
-            .child(
-                div()
-                    .text_sm()
-                    .text_color(if is_selected {
-                        theme::text_primary()
-                    } else {
-                        theme::text_secondary()
-                    })
-                    .truncate()
-                    .child(name),
-            )
-            .into_any_element();
+        self.selected_index = Some(next);
+        self.ensure_selected_visible(next, items.len(), cols as usize, cover_h, cx);
+        cx.notify();
+    }
 
-        rows.push(row);
-
-        if is_expanded {
-            for sub in &node.subcategories {
-                rows.extend(self.render_category_node(sub, depth + 1, cx));
-            }
+    /// Opens the currently keyboard-selected item, if any.
+    pub fn open_selected(&mut self, cx: &mut Context<Self>) {
+        let items = self.visible_items();
+        if let Some(idx) = self.selected_index
+            && let Some((item, root)) = items.get(idx)
+        {
+            cx.emit(OpenItemEvent {
+                item: item.clone(),
+                root: root.clone(),
+            });
         }
-        rows
     }
 }
 
 impl Render for LibraryView {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.eval_grid_scroll();
         let s = self.strings;
         let items = self.visible_items();
-
-        let mut sidebar_categories = Vec::new();
-        for root in &self.tree.roots {
-            sidebar_categories.extend(self.render_category_node(root, 0, cx));
-        }
-
-        let sidebar = div()
-            .w(px(248.0))
-            .h_full()
-            .flex_shrink_0()
-            .bg(theme::surface_low())
-            .border_r_1()
-            .border_color(theme::border_subtle())
-            .p_3()
-            .flex()
-            .flex_col()
-            .gap_3()
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .child(
-                        div()
-                            .text_base()
-                            .font_weight(FontWeight::BOLD)
-                            .text_color(theme::text_primary())
-                            .child(s.library_title),
-                    )
-                    .child(action_button(
-                        "add-folder-btn",
-                        s.add_folder,
-                        ICON_PLUS,
-                        ButtonVariant::Secondary,
-                        cx.listener(|this, _, _, cx| this.prompt_add_folder(cx)),
-                    )),
-            )
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap_1()
-                    .child(filter_row(
-                        "filter-all",
-                        s.all_items,
-                        self.filter == LibraryFilter::All,
-                        cx.listener(|this, _, _, cx| {
-                            this.filter = LibraryFilter::All;
-                            cx.notify();
-                        }),
-                    ))
-                    .child(filter_row(
-                        "filter-recent",
-                        s.recent_items,
-                        self.filter == LibraryFilter::Recent,
-                        cx.listener(|this, _, _, cx| {
-                            this.filter = LibraryFilter::Recent;
-                            cx.notify();
-                        }),
-                    )),
-            )
-            .child(
-                div()
-                    .id("sidebar-tree")
-                    .flex_1()
-                    .overflow_y_scroll()
-                    .flex()
-                    .flex_col()
-                    .gap_0p5()
-                    .children(sidebar_categories),
-            );
+        let sidebar = self.render_sidebar(cx);
 
         let main_area = if self.tree.roots.is_empty() && !self.scanning {
             div()
@@ -420,18 +371,42 @@ impl Render for LibraryView {
                 ))
                 .into_any_element()
         } else {
+            let grid_avail_w = (f32::from(window.viewport_size().width) - 256.0 - 40.0).max(200.0);
+            let (_, card_w, cover_h) = responsive_grid_metrics(grid_avail_w);
             let cards = items.into_iter().enumerate().map(|(idx, (item, root))| {
                 let key = item_key(root.as_deref(), &item.path);
                 let cover = self.covers.get(&key).map(PathBuf::as_path);
                 let prog = self.progress.items.get(&key);
+                let is_paged = matches!(
+                    item.format,
+                    MediaFormat::Pdf
+                        | MediaFormat::Cbz
+                        | MediaFormat::Cbr
+                        | MediaFormat::Cb7
+                        | MediaFormat::Cbt
+                        | MediaFormat::ImageFolder
+                );
+                let page_count = if is_paged {
+                    prog.filter(|p| p.total > 0)
+                        .map(|p| p.total)
+                        .or_else(|| self.page_counts.get(&key).copied())
+                } else {
+                    None
+                };
                 let item_clone = item.clone();
                 let root_clone = root.clone();
+                let is_selected = self.selected_index == Some(idx);
                 book_card(
                     SharedString::from(format!("card-{idx}-{}", item.id)),
                     &item,
                     cover,
                     prog,
-                    cx.listener(move |_, _, _, cx| {
+                    page_count,
+                    is_selected,
+                    card_w,
+                    cover_h,
+                    cx.listener(move |this, _, _, cx| {
+                        this.selected_index = Some(idx);
                         cx.emit(OpenItemEvent {
                             item: item_clone.clone(),
                             root: root_clone.clone(),
@@ -442,6 +417,8 @@ impl Render for LibraryView {
 
             div()
                 .id("library-grid-scroll")
+                .track_scroll(&self.grid_scroll_handle)
+                .on_scroll_wheel(cx.listener(Self::on_grid_wheel))
                 .flex_1()
                 .h_full()
                 .overflow_y_scroll()
@@ -452,36 +429,11 @@ impl Render for LibraryView {
 
         div()
             .size_full()
+            .relative()
             .flex()
             .bg(theme::bg_base())
             .child(sidebar)
             .child(main_area)
+            .children(self.render_folder_context_menu(window.viewport_size(), cx))
     }
-}
-
-fn filter_row<F>(
-    id: &'static str,
-    label: &'static str,
-    selected: bool,
-    on_click: F,
-) -> gpui::Stateful<gpui::Div>
-where
-    F: Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App) + 'static,
-{
-    div()
-        .id(id)
-        .cursor_pointer()
-        .px_2p5()
-        .py_1p5()
-        .rounded(theme::radius_md())
-        .bg(if selected {
-            theme::surface_med()
-        } else {
-            gpui::transparent_black()
-        })
-        .hover(|st| st.bg(theme::surface_med()))
-        .text_sm()
-        .text_color(theme::text_primary())
-        .on_click(on_click)
-        .child(label)
 }
