@@ -66,12 +66,16 @@ pub struct LibraryView {
     pub(super) progress: ProgressMap,
     pub(super) cover_cache: CoverCache,
     pub(super) covers: HashMap<String, PathBuf>,
-    pub(super) covers_in_flight: HashSet<String>,
     pub(super) page_counts: HashMap<String, usize>,
-    pub(super) page_counts_in_flight: HashSet<String>,
+    pub(super) cover_scan_gen: u64,
+    pub(super) cover_scan_task: Option<Task<()>>,
     pub(super) expanded: HashSet<PathBuf>,
     pub(super) filter: LibraryFilter,
+    pub(super) cached_visible: Vec<(LibraryItem, Option<PathBuf>)>,
+    pub(super) visible_dirty: bool,
     pub(super) selected_index: Option<usize>,
+    pub(super) last_grid_cols: usize,
+    pub(super) last_grid_cover_h: f32,
     pub(super) grid_scroll_handle: ScrollHandle,
     pub(super) grid_scroll_anim: Option<ScrollAnim>,
     pub(super) grid_anim_task: Option<Task<()>>,
@@ -99,12 +103,16 @@ impl LibraryView {
             progress,
             cover_cache,
             covers: HashMap::new(),
-            covers_in_flight: HashSet::new(),
             page_counts: HashMap::new(),
-            page_counts_in_flight: HashSet::new(),
+            cover_scan_gen: 0,
+            cover_scan_task: None,
             expanded: HashSet::new(),
             filter: LibraryFilter::All,
+            cached_visible: Vec::new(),
+            visible_dirty: true,
             selected_index: None,
+            last_grid_cols: 1,
+            last_grid_cover_h: 290.0,
             grid_scroll_handle: ScrollHandle::new(),
             grid_scroll_anim: None,
             grid_anim_task: None,
@@ -147,6 +155,7 @@ impl LibraryView {
                         view.expanded.insert(root.path.clone());
                     }
                     view.tree = tree;
+                    view.invalidate_visible();
                     view.schedule_missing_covers(cx);
                 }
                 cx.notify();
@@ -156,82 +165,85 @@ impl LibraryView {
     }
 
     pub(super) fn schedule_missing_covers(&mut self, cx: &mut Context<Self>) {
-        let items = self.all_items_with_roots();
-        for (item, root) in items {
-            let key = item_key(root.as_deref(), &item.path);
+        const BATCH_SIZE: usize = 4;
 
-            if !self.covers.contains_key(&key) && !self.covers_in_flight.contains(&key) {
-                let cached = self.cover_cache.cached_path(&key);
-                if cached.exists() {
-                    self.covers.insert(key.clone(), cached);
-                } else {
-                    self.covers_in_flight.insert(key.clone());
-                    let cache = self.cover_cache.clone();
-                    let path = item.path.clone();
-                    let format = item.format;
-                    let key_for_task = key.clone();
-                    let key_for_done = key.clone();
-                    let executor = cx.background_executor().clone();
+        self.cover_scan_gen = self.cover_scan_gen.wrapping_add(1);
+        let gen_id = self.cover_scan_gen;
 
-                    cx.spawn(async move |this, cx| {
-                        let generated = executor
-                            .spawn(
-                                async move { cache.get_or_generate(&key_for_task, &path, format) },
-                            )
-                            .await;
-                        if let Some(thumb_path) = generated {
-                            let _ = this.update(cx, |view, cx| {
-                                view.covers_in_flight.remove(&key_for_done);
-                                view.covers.insert(key_for_done, thumb_path);
-                                cx.notify();
-                            });
-                        }
-                    })
-                    .detach();
+        let work: Vec<(String, PathBuf, MediaFormat)> = self
+            .all_items_with_roots()
+            .into_iter()
+            .filter_map(|(item, root)| {
+                let key = item_key(root.as_deref(), &item.path);
+                let is_paged = matches!(
+                    item.format,
+                    MediaFormat::Pdf
+                        | MediaFormat::Cbz
+                        | MediaFormat::Cbr
+                        | MediaFormat::Cb7
+                        | MediaFormat::Cbt
+                        | MediaFormat::ImageFolder
+                );
+                let needs_cover = !self.covers.contains_key(&key);
+                let needs_count = is_paged && !self.page_counts.contains_key(&key);
+                (needs_cover || needs_count).then_some((key, item.path, item.format))
+            })
+            .collect();
+
+        if work.is_empty() {
+            self.cover_scan_task = None;
+            return;
+        }
+
+        let cache = self.cover_cache.clone();
+        let executor = cx.background_executor().clone();
+        self.cover_scan_task = Some(cx.spawn(async move |this, cx| {
+            for chunk in work.chunks(BATCH_SIZE) {
+                let mut tasks = Vec::with_capacity(chunk.len());
+                for (key, path, format) in chunk {
+                    let cache = cache.clone();
+                    let key = key.clone();
+                    let path = path.clone();
+                    let format = *format;
+                    tasks.push(executor.spawn(async move {
+                        let (cover, count) = cache.load_or_generate_metadata(&key, &path, format);
+                        (key, cover, count)
+                    }));
                 }
-            }
 
-            let is_paged = matches!(
-                item.format,
-                MediaFormat::Pdf
-                    | MediaFormat::Cbz
-                    | MediaFormat::Cbr
-                    | MediaFormat::Cb7
-                    | MediaFormat::Cbt
-                    | MediaFormat::ImageFolder
-            );
-            if is_paged
-                && !self.page_counts.contains_key(&key)
-                && !self.page_counts_in_flight.contains(&key)
-            {
-                if let Some(count) = self.cover_cache.cached_page_count(&key) {
-                    self.page_counts.insert(key, count);
-                } else {
-                    self.page_counts_in_flight.insert(key.clone());
-                    let cache = self.cover_cache.clone();
-                    let path = item.path.clone();
-                    let format = item.format;
-                    let key_for_task = key.clone();
-                    let executor = cx.background_executor().clone();
+                let mut batch_results = Vec::with_capacity(tasks.len());
+                for task in tasks {
+                    batch_results.push(task.await);
+                }
 
-                    cx.spawn(async move |this, cx| {
-                        let count = executor
-                            .spawn(async move {
-                                cache.get_or_fetch_page_count(&key_for_task, &path, format)
-                            })
-                            .await;
-                        let _ = this.update(cx, |view, cx| {
-                            view.page_counts_in_flight.remove(&key);
+                let keep_going = this
+                    .update(cx, |view, cx| {
+                        if view.cover_scan_gen != gen_id {
+                            return false;
+                        }
+                        let mut changed = false;
+                        for (key, cover, count) in batch_results {
+                            if let Some(thumb_path) = cover {
+                                view.covers.insert(key.clone(), thumb_path);
+                                changed = true;
+                            }
                             if let Some(n) = count {
                                 view.page_counts.insert(key, n);
-                                cx.notify();
+                                changed = true;
                             }
-                        });
+                        }
+                        if changed {
+                            cx.notify();
+                        }
+                        true
                     })
-                    .detach();
+                    .unwrap_or(false);
+
+                if !keep_going {
+                    break;
                 }
             }
-        }
+        }));
     }
 
     pub(super) fn prompt_add_folder(&mut self, cx: &mut Context<Self>) {
@@ -261,7 +273,21 @@ impl LibraryView {
         out
     }
 
-    fn visible_items(&self) -> Vec<(LibraryItem, Option<PathBuf>)> {
+    pub(super) fn invalidate_visible(&mut self) {
+        self.visible_dirty = true;
+    }
+
+    pub(super) fn set_filter(&mut self, filter: LibraryFilter) {
+        if self.filter != filter {
+            self.filter = filter;
+            self.visible_dirty = true;
+        }
+    }
+
+    fn ensure_visible_items(&mut self) -> &[(LibraryItem, Option<PathBuf>)] {
+        if !self.visible_dirty {
+            return &self.cached_visible;
+        }
         let mut items = match &self.filter {
             LibraryFilter::All => self.all_items_with_roots(),
             LibraryFilter::Category(cat_path) => {
@@ -276,32 +302,41 @@ impl LibraryView {
             }
         };
         items.sort_by(|(a, _), (b, _)| yomu_core::natural_cmp(&a.title, &b.title));
-        items
+        self.cached_visible = items;
+        self.visible_dirty = false;
+        &self.cached_visible
     }
 
     /// Moves the keyboard selection in the library grid by `(dx, dy)` cells.
     pub fn move_selection(&mut self, dx: isize, dy: isize, cx: &mut Context<Self>) {
-        let items = self.visible_items();
-        if items.is_empty() {
+        let item_count = self.ensure_visible_items().len();
+        if item_count == 0 {
             self.selected_index = None;
             return;
         }
 
-        let bounds = self.grid_scroll_handle.bounds();
-        let view_w = f32::from(bounds.size.width);
-        let avail_w = (view_w - 40.0).max(BOOK_CARD_WIDTH);
-        let (cols, _, cover_h) = responsive_grid_metrics(avail_w);
-        let cols = cols as isize;
+        let (cols, cover_h) = if self.last_grid_cols > 0 {
+            (self.last_grid_cols, self.last_grid_cover_h)
+        } else {
+            let bounds = self.grid_scroll_handle.bounds();
+            let view_w = f32::from(bounds.size.width);
+            let avail_w = (view_w - 40.0).max(BOOK_CARD_WIDTH);
+            let (cols, _, cover_h) = responsive_grid_metrics(avail_w);
+            (cols, cover_h)
+        };
+        let cols_i = cols as isize;
 
         let next = match self.selected_index {
             None => 0,
             Some(idx) => {
-                let cur = idx.min(items.len() - 1) as isize;
-                let max_idx = items.len() as isize - 1;
+                let cur = idx.min(item_count - 1) as isize;
+                let max_idx = item_count as isize - 1;
                 if dy != 0 {
-                    let target = cur + dy * cols;
+                    let target = cur + dy * cols_i;
                     if (0..=max_idx).contains(&target) {
                         target as usize
+                    } else if dy > 0 && (cur / cols_i) < (max_idx / cols_i) {
+                        max_idx as usize
                     } else {
                         cur as usize
                     }
@@ -312,14 +347,15 @@ impl LibraryView {
         };
 
         self.selected_index = Some(next);
-        self.ensure_selected_visible(next, items.len(), cols as usize, cover_h, cx);
+        self.ensure_selected_visible(next, item_count, cols, cover_h, cx);
         cx.notify();
     }
 
     /// Opens the currently keyboard-selected item, if any.
     pub fn open_selected(&mut self, cx: &mut Context<Self>) {
-        let items = self.visible_items();
-        if let Some(idx) = self.selected_index
+        let selected = self.selected_index;
+        let items = self.ensure_visible_items();
+        if let Some(idx) = selected
             && let Some((item, root)) = items.get(idx)
         {
             cx.emit(OpenItemEvent {
@@ -334,7 +370,7 @@ impl Render for LibraryView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.eval_grid_scroll();
         let s = self.strings;
-        let items = self.visible_items();
+        let _ = self.ensure_visible_items();
         let sidebar = self.render_sidebar(cx);
 
         let main_area = if self.tree.roots.is_empty() && !self.scanning {
@@ -350,6 +386,7 @@ impl Render for LibraryView {
                 .child(icon(ICON_BOOK, 44.0, theme::text_muted()))
                 .child(
                     div()
+                        .text_center()
                         .text_xl()
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(theme::text_primary())
@@ -358,6 +395,7 @@ impl Render for LibraryView {
                 .child(
                     div()
                         .max_w(px(420.0))
+                        .text_center()
                         .text_sm()
                         .text_color(theme::text_secondary())
                         .child(s.empty_library_desc),
@@ -372,58 +410,65 @@ impl Render for LibraryView {
                 .into_any_element()
         } else {
             let grid_avail_w = (f32::from(window.viewport_size().width) - 256.0 - 40.0).max(200.0);
-            let (_, card_w, cover_h) = responsive_grid_metrics(grid_avail_w);
-            let cards = items.into_iter().enumerate().map(|(idx, (item, root))| {
-                let key = item_key(root.as_deref(), &item.path);
-                let cover = self.covers.get(&key).map(PathBuf::as_path);
-                let prog = self.progress.items.get(&key);
-                let is_paged = matches!(
-                    item.format,
-                    MediaFormat::Pdf
-                        | MediaFormat::Cbz
-                        | MediaFormat::Cbr
-                        | MediaFormat::Cb7
-                        | MediaFormat::Cbt
-                        | MediaFormat::ImageFolder
-                );
-                let page_count = if is_paged {
-                    prog.filter(|p| p.total > 0)
-                        .map(|p| p.total)
-                        .or_else(|| self.page_counts.get(&key).copied())
-                } else {
-                    None
-                };
-                let item_clone = item.clone();
-                let root_clone = root.clone();
-                let is_selected = self.selected_index == Some(idx);
-                book_card(
-                    SharedString::from(format!("card-{idx}-{}", item.id)),
-                    &item,
-                    cover,
-                    prog,
-                    page_count,
-                    is_selected,
-                    card_w,
-                    cover_h,
-                    cx.listener(move |this, _, _, cx| {
-                        this.selected_index = Some(idx);
-                        cx.emit(OpenItemEvent {
-                            item: item_clone.clone(),
-                            root: root_clone.clone(),
-                        });
-                    }),
-                )
-            });
+            let (cols, card_w, cover_h) = responsive_grid_metrics(grid_avail_w);
+            self.last_grid_cols = cols;
+            self.last_grid_cover_h = cover_h;
+            let cards = self
+                .cached_visible
+                .iter()
+                .enumerate()
+                .map(|(idx, (item, root))| {
+                    let key = item_key(root.as_deref(), &item.path);
+                    let cover = self.covers.get(&key).map(PathBuf::as_path);
+                    let prog = self.progress.items.get(&key);
+                    let is_paged = matches!(
+                        item.format,
+                        MediaFormat::Pdf
+                            | MediaFormat::Cbz
+                            | MediaFormat::Cbr
+                            | MediaFormat::Cb7
+                            | MediaFormat::Cbt
+                            | MediaFormat::ImageFolder
+                    );
+                    let page_count = if is_paged {
+                        prog.filter(|p| p.total > 0)
+                            .map(|p| p.total)
+                            .or_else(|| self.page_counts.get(&key).copied())
+                    } else {
+                        None
+                    };
+                    let item_clone = item.clone();
+                    let root_clone = root.clone();
+                    let is_selected = self.selected_index == Some(idx);
+                    book_card(
+                        SharedString::from(format!("card-{idx}-{}", item.id)),
+                        item,
+                        cover,
+                        prog,
+                        page_count,
+                        is_selected,
+                        card_w,
+                        cover_h,
+                        cx.listener(move |this, _, _, cx| {
+                            this.selected_index = Some(idx);
+                            cx.emit(OpenItemEvent {
+                                item: item_clone.clone(),
+                                root: root_clone.clone(),
+                            });
+                        }),
+                    )
+                });
 
             div()
                 .id("library-grid-scroll")
                 .track_scroll(&self.grid_scroll_handle)
                 .on_scroll_wheel(cx.listener(Self::on_grid_wheel))
                 .flex_1()
+                .min_w_0()
                 .h_full()
                 .overflow_y_scroll()
                 .p_5()
-                .child(div().flex().flex_wrap().gap_4().children(cards))
+                .child(div().w_full().flex().flex_wrap().gap_4().children(cards))
                 .into_any_element()
         };
 
