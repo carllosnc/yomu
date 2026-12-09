@@ -5,6 +5,7 @@ use gpui::{
     Pixels, Point, SharedString, Size, StatefulInteractiveElement, Styled, Window, div, px,
 };
 
+use crate::assets::icon;
 use crate::theme;
 
 /// Represents an item in the context menu.
@@ -16,6 +17,21 @@ pub struct ContextMenuItem {
     pub label: SharedString,
     /// Optional icon path.
     pub icon: Option<&'static str>,
+}
+
+/// Click callback type for [`PopupMenuItem`].
+pub type MenuClickHandler = Box<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
+
+/// Actionable item rendered by [`popup_menu`].
+pub struct PopupMenuItem {
+    /// Unique element identifier for the menu row.
+    pub id: &'static str,
+    /// Display label for the menu item.
+    pub label: SharedString,
+    /// Optional leading SVG icon path.
+    pub icon: Option<&'static str>,
+    /// Click handler invoked when the item is selected.
+    pub on_click: MenuClickHandler,
 }
 
 /// State for the floating context menu.
@@ -40,9 +56,40 @@ where
     FQuote: Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     FDismiss: Fn(&mut Window, &mut App) + 'static,
 {
+    popup_menu(
+        position,
+        viewport_size,
+        vec![
+            PopupMenuItem {
+                id: "context-menu-copy",
+                label: copy_label.to_string().into(),
+                icon: None,
+                on_click: Box::new(on_copy),
+            },
+            PopupMenuItem {
+                id: "context-menu-quote",
+                label: quote_label.to_string().into(),
+                icon: None,
+                on_click: Box::new(on_quote),
+            },
+        ],
+        on_dismiss,
+    )
+}
+
+/// Renders a generic floating popup menu with a full-window transparent backdrop.
+pub fn popup_menu<FDismiss>(
+    position: Point<Pixels>,
+    viewport_size: Size<Pixels>,
+    items: Vec<PopupMenuItem>,
+    on_dismiss: FDismiss,
+) -> impl IntoElement
+where
+    FDismiss: Fn(&mut Window, &mut App) + 'static,
+{
     // Estimated menu dimensions for clamping
     let menu_width = px(220.0);
-    let menu_height = px(96.0); // approx 2 items * ~40px + padding
+    let menu_height = px(12.0 + (items.len().max(1) as f32) * 38.0);
 
     let clamped_x = position.x.max(px(0.0));
     let x = if clamped_x + menu_width > viewport_size.width {
@@ -119,24 +166,26 @@ where
                 .on_any_mouse_down(|_, _, cx| {
                     cx.stop_propagation();
                 })
-                .child(context_menu_item("context-menu-copy", copy_label, on_copy))
-                .child(context_menu_item(
-                    "context-menu-quote",
-                    quote_label,
-                    on_quote,
-                )),
+                .children(
+                    items.into_iter().map(|item| {
+                        context_menu_item(item.id, item.label, item.icon, item.on_click)
+                    }),
+                ),
         )
 }
 
-fn context_menu_item<F>(id: &'static str, label: &str, on_click: F) -> impl IntoElement
-where
-    F: Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-{
-    div()
+fn context_menu_item(
+    id: &'static str,
+    label: SharedString,
+    icon_path: Option<&'static str>,
+    on_click: MenuClickHandler,
+) -> impl IntoElement {
+    let mut row = div()
         .id(id)
         .cursor_pointer()
         .flex()
         .items_center()
+        .gap_2()
         .px_3()
         .py_2()
         .rounded(theme::radius_md())
@@ -144,6 +193,11 @@ where
         .text_color(theme::text_primary())
         .text_sm()
         .font_weight(FontWeight::MEDIUM)
-        .on_click(on_click)
-        .child(label.to_string())
+        .on_click(move |ev, window, cx| on_click(ev, window, cx));
+
+    if let Some(path) = icon_path {
+        row = row.child(icon(path, 14.0, theme::text_secondary()));
+    }
+
+    row.child(label)
 }
