@@ -5,8 +5,8 @@ use std::sync::Arc;
 
 use gpui::{
     App, ClickEvent, Context, Div, FontWeight, InteractiveElement, IntoElement, ObjectFit,
-    ParentElement, Pixels, RenderImage, SharedString, Size, Stateful, StatefulInteractiveElement,
-    Styled, StyledImage, Window, div, img, prelude::FluentBuilder, px, rgb,
+    ParentElement, Pixels, RenderImage, SharedString, Size, Stateful, Styled, StyledImage, Window,
+    div, img, px, rgb,
 };
 use image::{Frame, RgbaImage};
 use smallvec::smallvec;
@@ -16,7 +16,9 @@ use crate::actions::{
     CopySelection, NextPage, PrevPage, ResetZoom, ScrollDown, ScrollUp, ToggleDirection,
     ToggleLayout, ZoomIn, ZoomOut,
 };
-use crate::theme;
+use crate::assets::{ICON_CHECK, ICON_CONTRAST, ICON_MOON, ICON_SUN};
+use crate::components::{hud_icon_btn, tactile_button, toggle_pill_button};
+use crate::theme::{self, ButtonState};
 use crate::views::quote_modal::QuoteModal;
 
 pub(super) fn card_to_render_image(card: &QuoteCardImage) -> Option<Arc<RenderImage>> {
@@ -60,14 +62,137 @@ pub(super) fn suggested_png_filename(book_title: &str) -> String {
     }
 }
 
+pub(super) enum ClipboardPayload {
+    #[cfg(target_os = "windows")]
+    Windows { dib: Vec<u8>, png: Vec<u8> },
+    #[cfg(not(target_os = "windows"))]
+    Png(Vec<u8>),
+}
+
+pub(super) fn encode_clipboard_payload(card: &QuoteCardImage) -> Result<ClipboardPayload, String> {
+    let png = card.encode_png().map_err(|err| err.to_string())?;
+    #[cfg(target_os = "windows")]
+    {
+        Ok(ClipboardPayload::Windows {
+            dib: card_to_dib_bytes(card),
+            png,
+        })
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        Ok(ClipboardPayload::Png(png))
+    }
+}
+
+pub(super) fn write_clipboard_payload(
+    payload: ClipboardPayload,
+    _cx: &mut Context<QuoteModal>,
+) -> Result<(), String> {
+    match payload {
+        #[cfg(target_os = "windows")]
+        ClipboardPayload::Windows { dib, png } => write_windows_clipboard_image(&dib, &png),
+        #[cfg(not(target_os = "windows"))]
+        ClipboardPayload::Png(png) => {
+            let clip_img = gpui::Image::from_bytes(gpui::ImageFormat::Png, png);
+            _cx.write_to_clipboard(gpui::ClipboardItem::new_image(&clip_img));
+            Ok(())
+        }
+    }
+}
+
+pub(super) fn card_to_dib_bytes(card: &QuoteCardImage) -> Vec<u8> {
+    let w = card.width;
+    let h = card.height;
+    let row_bytes = (w as usize) * 4;
+    let pixel_bytes = row_bytes * (h as usize);
+    let mut out = Vec::with_capacity(40 + pixel_bytes);
+
+    // 40-byte BITMAPINFOHEADER (little-endian), bottom-up 32bpp BI_RGB BGRA.
+    out.extend_from_slice(&40u32.to_le_bytes());
+    out.extend_from_slice(&(w as i32).to_le_bytes());
+    out.extend_from_slice(&(h as i32).to_le_bytes());
+    out.extend_from_slice(&1u16.to_le_bytes());
+    out.extend_from_slice(&32u16.to_le_bytes());
+    out.extend_from_slice(&0u32.to_le_bytes());
+    out.extend_from_slice(&(pixel_bytes as u32).to_le_bytes());
+    out.extend_from_slice(&0i32.to_le_bytes());
+    out.extend_from_slice(&0i32.to_le_bytes());
+    out.extend_from_slice(&0u32.to_le_bytes());
+    out.extend_from_slice(&0u32.to_le_bytes());
+
+    for y in (0..h as usize).rev() {
+        let row = &card.rgba[y * row_bytes..(y + 1) * row_bytes];
+        for px_bytes in row.as_chunks::<4>().0 {
+            out.extend_from_slice(&[px_bytes[2], px_bytes[1], px_bytes[0], px_bytes[3]]);
+        }
+    }
+    out
+}
+
+#[cfg(target_os = "windows")]
+pub(super) fn write_windows_clipboard_image(dib: &[u8], png: &[u8]) -> Result<(), String> {
+    use windows::Win32::Foundation::{GlobalFree, HANDLE};
+    use windows::Win32::System::DataExchange::{
+        CloseClipboard, EmptyClipboard, OpenClipboard, RegisterClipboardFormatW, SetClipboardData,
+    };
+    use windows::Win32::System::Memory::{GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalUnlock};
+    use windows::Win32::System::Ole::CF_DIB;
+    use windows::core::w;
+
+    fn set_format_bytes(format: u32, bytes: &[u8]) -> Result<(), String> {
+        // SAFETY: GlobalAlloc allocates `bytes.len()` movable bytes; GlobalLock returns a valid
+        // pointer to that buffer for copy_nonoverlapping; on SetClipboardData failure we free
+        // the handle, and on success Windows owns it.
+        unsafe {
+            let hmem = GlobalAlloc(GMEM_MOVEABLE, bytes.len())
+                .map_err(|err| format!("GlobalAlloc failed: {err}"))?;
+            let ptr = GlobalLock(hmem);
+            if ptr.is_null() {
+                let _ = GlobalFree(Some(hmem));
+                return Err("GlobalLock returned null".to_string());
+            }
+            std::ptr::copy_nonoverlapping(bytes.as_ptr(), ptr.cast::<u8>(), bytes.len());
+            let _ = GlobalUnlock(hmem);
+            if let Err(err) = SetClipboardData(format, Some(HANDLE(hmem.0))) {
+                let _ = GlobalFree(Some(hmem));
+                return Err(format!("SetClipboardData failed: {err}"));
+            }
+        }
+        Ok(())
+    }
+
+    // SAFETY: Standard Win32 clipboard open/empty/set/close sequence on the calling thread.
+    unsafe {
+        OpenClipboard(None).map_err(|err| format!("OpenClipboard failed: {err}"))?;
+    }
+    let write_res = (|| -> Result<(), String> {
+        // SAFETY: Clipboard is currently open.
+        unsafe {
+            EmptyClipboard().map_err(|err| format!("EmptyClipboard failed: {err}"))?;
+        }
+        set_format_bytes(CF_DIB.0 as u32, dib)?;
+        // SAFETY: Null-terminated static UTF-16 literal `"PNG"`.
+        let png_format = unsafe { RegisterClipboardFormatW(w!("PNG")) };
+        if png_format != 0 {
+            let _ = set_format_bytes(png_format, png);
+        }
+        Ok(())
+    })();
+    // SAFETY: Clipboard was opened above and must always be closed.
+    unsafe {
+        let _ = CloseClipboard();
+    }
+    write_res
+}
+
 pub(super) fn write_card_png(card: &QuoteCardImage, path: &Path) -> Result<(), String> {
     let png = card.encode_png().map_err(|err| err.to_string())?;
     std::fs::write(path, png).map_err(|err| format!("failed to write {}: {err}", path.display()))
 }
 
 pub(super) fn preview_box_size(viewport_size: Size<Pixels>) -> (f32, f32) {
-    let avail_h = (f32::from(viewport_size.height) - 220.0).clamp(120.0, 350.0);
-    let avail_w = (f32::from(viewport_size.width) - 72.0).clamp(96.0, 280.0);
+    let avail_h = (f32::from(viewport_size.height) - 220.0).clamp(120.0, 525.0);
+    let avail_w = (f32::from(viewport_size.width) - 72.0).clamp(96.0, 420.0);
     let h = avail_h.min(avail_w / 0.8);
     (h * 0.8, h)
 }
@@ -136,19 +261,8 @@ pub(super) fn render_preview_box(
         .into_any_element()
 }
 
-pub(super) fn render_status(
-    saved_notice: bool,
-    saved_label: &'static str,
-    error: Option<&str>,
-) -> gpui::AnyElement {
-    if saved_notice {
-        div()
-            .text_xs()
-            .font_weight(FontWeight::MEDIUM)
-            .text_color(theme::accent())
-            .child(saved_label)
-            .into_any_element()
-    } else if let Some(err) = error {
+pub(super) fn render_status(error: Option<&str>) -> gpui::AnyElement {
+    if let Some(err) = error {
         div()
             .text_xs()
             .text_color(rgb(0xf87171))
@@ -160,82 +274,106 @@ pub(super) fn render_status(
     }
 }
 
+pub(super) fn render_preset_pills(
+    active: QuoteCardStyle,
+    light_label: &'static str,
+    dark_label: &'static str,
+    sepia_label: &'static str,
+    cx: &mut Context<QuoteModal>,
+) -> Vec<gpui::AnyElement> {
+    let items = [
+        (
+            "quote-style-light",
+            light_label,
+            ICON_SUN,
+            QuoteCardStyle::Light,
+        ),
+        (
+            "quote-style-dark",
+            dark_label,
+            ICON_MOON,
+            QuoteCardStyle::Dark,
+        ),
+        (
+            "quote-style-sepia",
+            sepia_label,
+            ICON_CONTRAST,
+            QuoteCardStyle::Sepia,
+        ),
+    ];
+    items
+        .into_iter()
+        .map(|(id, label, icon_path, style)| {
+            style_pill(id, label, icon_path, style, active == style, cx).into_any_element()
+        })
+        .collect()
+}
+
 pub(super) fn style_pill(
     id: &'static str,
     label: &'static str,
+    icon_path: &'static str,
     style: QuoteCardStyle,
     active: bool,
     cx: &mut Context<QuoteModal>,
 ) -> impl IntoElement + use<> {
-    div()
-        .id(id)
-        .cursor_pointer()
-        .px_3()
-        .py_1p5()
-        .rounded(theme::radius_md())
-        .border_1()
-        .border_color(if active {
-            theme::accent()
-        } else {
-            theme::border_subtle()
-        })
-        .bg(if active {
-            theme::surface_high()
-        } else {
-            theme::surface_med()
-        })
-        .hover(|s| s.bg(theme::surface_high()))
-        .text_xs()
-        .font_weight(if active {
-            FontWeight::BOLD
-        } else {
-            FontWeight::MEDIUM
-        })
-        .text_color(if active {
-            theme::text_primary()
-        } else {
-            theme::text_secondary()
-        })
-        .on_click(cx.listener(move |this, _, _, cx| this.set_style(style, cx)))
-        .child(label)
+    toggle_pill_button(
+        id,
+        label,
+        Some(icon_path),
+        active,
+        cx.listener(move |this, _, _, cx| this.set_style(style, cx)),
+    )
 }
 
-pub(super) fn modal_btn<F>(
+pub(super) fn modal_icon_btn<F>(
     id: &'static str,
-    label: &'static str,
-    primary: bool,
-    enabled: bool,
+    icon_path: &'static str,
     on_click: F,
 ) -> impl IntoElement
 where
     F: Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 {
-    let (bg, fg) = match (primary, enabled) {
-        (true, true) => (theme::accent(), theme::text_on_accent()),
-        (true, false) => (theme::surface_high(), theme::text_muted()),
-        (false, true) => (theme::surface_med(), theme::text_primary()),
-        (false, false) => (theme::surface_med(), theme::text_muted()),
+    hud_icon_btn(id, icon_path, on_click)
+}
+
+pub(super) fn modal_btn<F>(
+    id: &'static str,
+    label: &'static str,
+    icon_path: &'static str,
+    enabled: bool,
+    success: bool,
+    on_click: F,
+) -> impl IntoElement
+where
+    F: Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+{
+    let state = if !enabled {
+        ButtonState::Disabled
+    } else if success {
+        ButtonState::Success
+    } else {
+        ButtonState::Default
+    };
+    let (active_icon, icon_color) = if success {
+        (ICON_CHECK, Some(rgb(0x22c55e).into()))
+    } else {
+        (icon_path, None)
     };
 
-    div()
-        .id(id)
-        .px_3()
-        .py_1p5()
-        .rounded(theme::radius_md())
-        .bg(bg)
-        .text_xs()
-        .font_weight(if primary {
-            FontWeight::SEMIBOLD
-        } else {
-            FontWeight::MEDIUM
-        })
-        .text_color(fg)
-        .when(enabled, |btn| {
-            btn.cursor_pointer()
-                .when(!primary, |b| b.hover(|st| st.bg(theme::surface_high())))
-                .on_click(on_click)
-        })
-        .child(label)
+    tactile_button(
+        id,
+        Some(label.into()),
+        Some(active_icon),
+        14.0,
+        icon_color,
+        state,
+        px(9999.0),
+        px(16.0),
+        px(8.0),
+        FontWeight::MEDIUM,
+        Some(on_click),
+    )
 }
 
 #[cfg(test)]
@@ -268,10 +406,30 @@ mod tests {
     }
 
     #[test]
-    fn preview_box_size_scales_for_small_viewports_and_caps_at_280x350() {
+    fn card_to_dib_bytes_encodes_bottom_up_bgra_header_and_pixels() {
+        let card = QuoteCardImage {
+            width: 1,
+            height: 2,
+            rgba: vec![
+                10, 20, 30, 255, // top row
+                40, 50, 60, 255, // bottom row
+            ],
+        };
+        let dib = card_to_dib_bytes(&card);
+        assert_eq!(dib.len(), 40 + 8);
+        assert_eq!(&dib[0..4], &40u32.to_le_bytes());
+        assert_eq!(&dib[4..8], &1i32.to_le_bytes());
+        assert_eq!(&dib[8..12], &2i32.to_le_bytes());
+        assert_eq!(&dib[14..16], &32u16.to_le_bytes());
+        assert_eq!(&dib[40..44], &[60, 50, 40, 255]);
+        assert_eq!(&dib[44..48], &[30, 20, 10, 255]);
+    }
+
+    #[test]
+    fn preview_box_size_scales_for_small_viewports_and_caps_at_420x525() {
         assert_eq!(
-            preview_box_size(gpui::size(px(960.0), px(640.0))),
-            (280.0, 350.0)
+            preview_box_size(gpui::size(px(1200.0), px(900.0))),
+            (420.0, 525.0)
         );
         let (w, h) = preview_box_size(gpui::size(px(480.0), px(360.0)));
         assert_eq!((w, h), (112.0, 140.0));
