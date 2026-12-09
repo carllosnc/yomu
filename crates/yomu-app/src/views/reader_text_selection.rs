@@ -1,18 +1,20 @@
 //! Interactive text selection state and selectable block rendering for [`TextReaderView`](super::reader_text::TextReaderView).
 
 use std::cell::RefCell;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::ops::Range;
 use std::rc::Rc;
+use std::sync::Arc;
 
 use gpui::{
     AnyElement, App, Bounds, Element, ElementId, FontWeight, GlobalElementId, HighlightStyle,
-    InspectorElementId, IntoElement, LayoutId, ParentElement, Pixels, Point, SharedString, Styled,
-    StyledText, TextLayout, Window, div, px, rgba,
+    InspectorElementId, IntoElement, LayoutId, ParentElement, Pixels, Point, RenderImage,
+    SharedString, Styled, StyledText, TextLayout, Window, div, px, rgba,
 };
 use yomu_core::TextBlock;
 
 use crate::theme::{self, ReaderColors};
+use crate::views::reader_text_images::render_image_block;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 struct TextPosition {
@@ -24,6 +26,15 @@ struct TextPosition {
 struct MeasuredBlock {
     layout: TextLayout,
     bounds: Bounds<Pixels>,
+}
+
+/// Rendering options for [`TextSelectionState::render_block`].
+pub(super) struct BlockRenderOpts<'a> {
+    pub font_size: f32,
+    pub line_height: f32,
+    pub images: &'a HashMap<String, Arc<RenderImage>>,
+    pub max_img_size: (f32, f32),
+    pub colors: &'a ReaderColors,
 }
 
 /// Tracks character-level text selection across blocks in a chapter.
@@ -187,23 +198,25 @@ impl TextSelectionState {
         &self,
         idx: usize,
         block: &TextBlock,
-        font_size: f32,
-        line_height: f32,
-        colors: &ReaderColors,
+        opts: &BlockRenderOpts<'_>,
     ) -> AnyElement {
+        let font_size = opts.font_size;
+        let line_height = opts.line_height;
+        let colors = opts.colors;
         match block {
             TextBlock::Heading { level, text } => {
-                let size = match level {
-                    1 => font_size * 1.6,
-                    2 => font_size * 1.35,
-                    _ => font_size * 1.15,
+                let (size, weight, mt, mb, lh) = match level {
+                    1 => (font_size * 1.65, FontWeight::BOLD, 8.0, 20.0, 1.25),
+                    2 => (font_size * 1.35, FontWeight::SEMIBOLD, 24.0, 12.0, 1.3),
+                    _ => (font_size * 1.15, FontWeight::SEMIBOLD, 20.0, 8.0, 1.35),
                 };
                 div()
                     .text_size(px(size))
-                    .font_weight(FontWeight::BOLD)
+                    .line_height(px(size * lh))
+                    .font_weight(weight)
                     .text_color(colors.text)
-                    .mt_4()
-                    .mb_2()
+                    .mt(px(mt))
+                    .mb(px(mb))
                     .child(self.selectable_text_element(idx, text))
                     .into_any_element()
             }
@@ -211,32 +224,31 @@ impl TextSelectionState {
                 .text_size(px(font_size))
                 .line_height(px(font_size * line_height))
                 .text_color(colors.text)
-                .mb_3()
+                .mb_4()
                 .child(self.selectable_text_element(idx, text))
                 .into_any_element(),
             TextBlock::Quote(text) => div()
-                .pl_4()
+                .my_4()
+                .pl_5()
+                .pr_4()
+                .py_3()
                 .border_l_2()
                 .border_color(colors.quote_border)
-                .text_size(px(font_size))
+                .bg(colors.surface)
+                .rounded_r(theme::radius_md())
+                .text_size(px(font_size * 0.96))
                 .line_height(px(font_size * line_height))
                 .text_color(colors.muted)
-                .mb_3()
                 .child(self.selectable_text_element(idx, text))
                 .into_any_element(),
-            TextBlock::ImageRef { alt, href } => div()
-                .my_2()
-                .p_3()
-                .rounded(theme::radius_md())
-                .bg(colors.surface)
-                .text_xs()
-                .text_color(colors.muted)
-                .child(SharedString::from(if alt.is_empty() {
-                    format!("[Image: {href}]")
-                } else {
-                    format!("[Image: {alt}]")
-                }))
-                .into_any_element(),
+            TextBlock::ImageRef { alt, href } => render_image_block(
+                href,
+                alt,
+                opts.images,
+                opts.max_img_size.0,
+                opts.max_img_size.1,
+                colors,
+            ),
         }
     }
 
