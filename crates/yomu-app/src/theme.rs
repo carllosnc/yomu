@@ -178,10 +178,13 @@ impl ButtonTokens {
 #[derive(Debug, Clone, Copy)]
 pub struct ReaderColors {
     pub bg: Hsla,
+    pub page_bg: Hsla,
+    pub page_border: Hsla,
     pub surface: Hsla,
     pub text: Hsla,
     pub muted: Hsla,
     pub quote_border: Hsla,
+    pub progress_fill: Hsla,
 }
 
 impl ReaderColors {
@@ -189,25 +192,34 @@ impl ReaderColors {
     pub fn for_theme(theme: ReaderTheme) -> Self {
         match theme {
             ReaderTheme::Dark => Self {
-                bg: rgb(0x000000).into(),
-                surface: rgb(0x0d0d0d).into(),
-                text: rgb(0xe5e5e5).into(),
-                muted: rgb(0xa3a3a3).into(),
-                quote_border: rgb(0x262626).into(),
+                bg: rgb(0x070709).into(),
+                page_bg: rgb(0x121215).into(),
+                page_border: rgb(0x232329).into(),
+                surface: rgb(0x1b1b20).into(),
+                text: rgb(0xe6e4df).into(),
+                muted: rgb(0x9a9994).into(),
+                quote_border: rgb(0x3a3a44).into(),
+                progress_fill: rgb(0xd4d2cd).into(),
             },
             ReaderTheme::Light => Self {
-                bg: rgb(0xfafafa).into(),
-                surface: rgb(0xf0f0f0).into(),
-                text: rgb(0x171717).into(),
-                muted: rgb(0x737373).into(),
-                quote_border: rgb(0xd4d4d4).into(),
+                bg: rgb(0xebebea).into(),
+                page_bg: rgb(0xfcfcfa).into(),
+                page_border: rgb(0xdfdfd9).into(),
+                surface: rgb(0xf2f1ec).into(),
+                text: rgb(0x1c1b19).into(),
+                muted: rgb(0x6e6c66).into(),
+                quote_border: rgb(0xd0cec7).into(),
+                progress_fill: rgb(0x3a3834).into(),
             },
             ReaderTheme::Sepia => Self {
-                bg: rgb(0xf4ecd8).into(),
-                surface: rgb(0xebe0c6).into(),
-                text: rgb(0x3b2f1e).into(),
-                muted: rgb(0x7c6a51).into(),
-                quote_border: rgb(0xc4b191).into(),
+                bg: rgb(0xe6dac1).into(),
+                page_bg: rgb(0xf6eedb).into(),
+                page_border: rgb(0xdcccb0).into(),
+                surface: rgb(0xede1c6).into(),
+                text: rgb(0x382c1c).into(),
+                muted: rgb(0x78664d).into(),
+                quote_border: rgb(0xc2ae8c).into(),
+                progress_fill: rgb(0x6b4f2e).into(),
             },
         }
     }
