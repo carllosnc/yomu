@@ -58,8 +58,10 @@ pub struct TextReaderView {
     pub(super) page_count: usize,
     pub(super) pending_last_page: bool,
     pub(super) pending_anchor: Option<String>,
+    pub(super) pending_block: Option<usize>,
     pub(super) active_toc_override: Option<usize>,
     pub(super) current_page_first_block: usize,
+    pub(super) last_emitted_pos: Option<(usize, usize)>,
     pub(super) selection: TextSelectionState,
     pub(super) quote_overlay: QuoteOverlayState,
 }
@@ -78,13 +80,16 @@ impl TextReaderView {
         strings: Strings,
         cx: &mut Context<Self>,
     ) -> Self {
-        let initial_chapter = initial_progress
+        let (initial_chapter, initial_block) = initial_progress
             .as_ref()
             .map(|p| match p.position {
-                ReadingPosition::Chapter { chapter_index, .. } => chapter_index,
-                ReadingPosition::Page { .. } => 0,
+                ReadingPosition::Chapter {
+                    chapter_index,
+                    scroll_offset,
+                } => (chapter_index, scroll_offset.max(0.0).round() as usize),
+                ReadingPosition::Page { .. } => (0, 0),
             })
-            .unwrap_or(0);
+            .unwrap_or((0, 0));
 
         let view = Self {
             item_key,
@@ -107,8 +112,10 @@ impl TextReaderView {
             page_count: 1,
             pending_last_page: false,
             pending_anchor: None,
+            pending_block: (initial_block > 0).then_some(initial_block),
             active_toc_override: None,
             current_page_first_block: 0,
+            last_emitted_pos: None,
             selection: TextSelectionState::default(),
             quote_overlay: QuoteOverlayState::new(cx),
         };
@@ -150,6 +157,7 @@ impl TextReaderView {
     /// Moves to the next page, advancing to the next chapter at the end of the current one.
     pub fn next_page(&mut self, cx: &mut Context<Self>) {
         self.pending_anchor = None;
+        self.pending_block = None;
         self.active_toc_override = None;
         if self.page_index + 1 < self.page_count {
             self.page_index += 1;
@@ -165,6 +173,7 @@ impl TextReaderView {
     /// Moves to the previous page, returning to the previous chapter's last page at page 0.
     pub fn prev_page(&mut self, cx: &mut Context<Self>) {
         self.pending_anchor = None;
+        self.pending_block = None;
         self.active_toc_override = None;
         if self.page_index > 0 {
             self.page_index -= 1;
@@ -182,6 +191,7 @@ impl TextReaderView {
         if self.chapter_index + 1 < self.chapter_count {
             self.pending_last_page = false;
             self.pending_anchor = None;
+            self.pending_block = None;
             self.active_toc_override = None;
             self.load_chapter(self.chapter_index + 1, cx);
         }
@@ -192,6 +202,7 @@ impl TextReaderView {
         if self.chapter_index > 0 {
             self.pending_last_page = false;
             self.pending_anchor = None;
+            self.pending_block = None;
             self.active_toc_override = None;
             self.load_chapter(self.chapter_index - 1, cx);
         }
@@ -203,6 +214,7 @@ impl TextReaderView {
         };
         self.pending_last_page = false;
         self.pending_anchor = entry.fragment;
+        self.pending_block = None;
         self.active_toc_override = Some(toc_idx);
         self.selection.clear();
         self.quote_overlay.context_menu_pos = None;
@@ -303,7 +315,12 @@ impl TextReaderView {
         .detach();
     }
 
-    fn emit_progress(&self, cx: &mut Context<Self>) {
+    pub(super) fn emit_progress(&mut self, cx: &mut Context<Self>) {
+        let pos = (self.chapter_index, self.current_page_first_block);
+        if self.last_emitted_pos == Some(pos) {
+            return;
+        }
+        self.last_emitted_pos = Some(pos);
         let now = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map(|d| d.as_secs())
@@ -313,10 +330,12 @@ impl TextReaderView {
             progress: ReadingProgress {
                 position: ReadingPosition::Chapter {
                     chapter_index: self.chapter_index,
-                    scroll_offset: 0.0,
+                    scroll_offset: self.current_page_first_block as f32,
                 },
                 total: self.chapter_count,
-                completed: self.chapter_count > 0 && self.chapter_index + 1 >= self.chapter_count,
+                completed: self.chapter_count > 0
+                    && self.chapter_index + 1 >= self.chapter_count
+                    && self.page_index + 1 >= self.page_count,
                 last_opened_unix: now,
                 reading_direction: None,
                 page_layout: None,
