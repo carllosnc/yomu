@@ -59,10 +59,18 @@ pub struct Strings {
     pub page_label: &'static str,
     /// Chapter reference label in quote card.
     pub chapter_label: &'static str,
+    /// Section reference label in text reader header.
+    pub section_label: &'static str,
     /// Toast message when quote is saved.
     pub quote_saved: &'static str,
     /// Toast message when quote image is copied.
     pub quote_copied: &'static str,
+    /// Section label above folders in library sidebar.
+    pub folders_label: &'static str,
+    /// Context menu label to reload a library folder.
+    pub reload_folder: &'static str,
+    /// Context menu label to remove a library folder.
+    pub remove_folder: &'static str,
 }
 
 impl Strings {
@@ -98,8 +106,12 @@ impl Strings {
                 close_label: "Close",
                 page_label: "Page",
                 chapter_label: "Chapter",
+                section_label: "Section",
                 quote_saved: "Quote saved successfully",
                 quote_copied: "Image copied to clipboard",
+                folders_label: "FOLDERS",
+                reload_folder: "Reload Folder",
+                remove_folder: "Remove Folder",
             },
             Language::Pt => Self {
                 app_title: "Yomu",
@@ -130,8 +142,12 @@ impl Strings {
                 close_label: "Fechar",
                 page_label: "Página",
                 chapter_label: "Capítulo",
+                section_label: "Seção",
                 quote_saved: "Citação salva com sucesso",
                 quote_copied: "Imagem copiada para a área de transferência",
+                folders_label: "PASTAS",
+                reload_folder: "Recarregar Pasta",
+                remove_folder: "Remover Pasta",
             },
         }
     }
@@ -176,6 +192,12 @@ mod tests {
         assert!(!pt.quote_saved.is_empty());
         assert!(!en.quote_copied.is_empty());
         assert!(!pt.quote_copied.is_empty());
+        assert!(!en.folders_label.is_empty());
+        assert!(!pt.folders_label.is_empty());
+        assert!(!en.reload_folder.is_empty());
+        assert!(!pt.reload_folder.is_empty());
+        assert!(!en.remove_folder.is_empty());
+        assert!(!pt.remove_folder.is_empty());
 
         assert_ne!(en.generate_quote_image, pt.generate_quote_image);
     }
