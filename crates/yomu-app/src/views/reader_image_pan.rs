@@ -1,0 +1,225 @@
+//! Mouse drag panning and Alt+Click region zoom for [`ImageReaderView`].
+
+use std::time::Instant;
+
+use gpui::{
+    Context, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, Window, px,
+};
+use yomu_core::{PageLayout, ZoomMode};
+
+use crate::views::page_source::compute_draw_size_for_dims;
+use crate::views::reader_anims::{ScrollAnim, ZoomAnim};
+use crate::views::reader_image::ImageReaderView;
+use crate::views::reader_image_scroll::{
+    DEFAULT_PAGE_RAW_H, DEFAULT_PAGE_RAW_W, SCROLL_PAD_Y, find_active_page,
+};
+
+#[derive(Debug, Clone, Copy)]
+pub(super) struct PanDragState {
+    start_pos: Point<Pixels>,
+    start_offset: Point<Pixels>,
+}
+
+impl ImageReaderView {
+    /// Increases zoom factor smoothly.
+    pub fn zoom_in(&mut self, cx: &mut Context<Self>) {
+        self.apply_zoom_factor(1.12, cx);
+    }
+
+    /// Decreases zoom factor smoothly.
+    pub fn zoom_out(&mut self, cx: &mut Context<Self>) {
+        self.apply_zoom_factor(1.0 / 1.12, cx);
+    }
+
+    /// Cycles between `FitPage`, `FitWidth`, and `100%`.
+    pub fn cycle_zoom_mode(&mut self, cx: &mut Context<Self>) {
+        self.zoom = match self.zoom {
+            ZoomMode::FitPage => ZoomMode::FitWidth,
+            ZoomMode::FitWidth => ZoomMode::Custom(1.0),
+            _ => ZoomMode::FitPage,
+        };
+        if self.layout == PageLayout::ContinuousScroll {
+            self.scroll_to_page_continuous(self.current_page);
+        } else {
+            self.reset_scroll();
+        }
+        cx.notify();
+    }
+
+    /// Resets zoom to `FitPage` with a smooth transition animation.
+    pub fn reset_zoom(&mut self, cx: &mut Context<Self>) {
+        let now = Instant::now();
+        let current_visual = self
+            .anims
+            .zoom
+            .map(|a| a.value_at(now).0)
+            .unwrap_or_else(|| self.zoom_scale());
+        let current_offset = self.scroll_handle.offset();
+        let from_xy = (f32::from(current_offset.x), f32::from(current_offset.y));
+
+        self.zoom = ZoomMode::FitPage;
+        if (current_visual - 1.0).abs() > 0.01 {
+            self.anims.zoom = Some(ZoomAnim::new(current_visual, 1.0));
+        }
+        let target_y = if self.layout == PageLayout::ContinuousScroll {
+            self.continuous_page_offset_y(self.current_page)
+        } else {
+            0.0
+        };
+        self.anims.scroll = Some(ScrollAnim::new_xy(from_xy, (0.0, target_y)));
+        self.ensure_anim_loop(cx);
+        cx.notify();
+    }
+
+    pub(super) fn on_pan_start(
+        &mut self,
+        ev: &MouseDownEvent,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if ev.modifiers.alt {
+            self.zoom_to_click(ev.position, cx);
+            return;
+        }
+        if !ev.modifiers.control && !ev.modifiers.platform {
+            return;
+        }
+        self.anims.scroll = None;
+        self.pan_drag = Some(PanDragState {
+            start_pos: ev.position,
+            start_offset: self.scroll_handle.offset(),
+        });
+        cx.notify();
+    }
+
+    pub(super) fn on_pan_move(
+        &mut self,
+        ev: &MouseMoveEvent,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(drag) = self.pan_drag else {
+            return;
+        };
+        if ev.pressed_button != Some(MouseButton::Left) {
+            self.pan_drag = None;
+            cx.notify();
+            return;
+        }
+        let dx = f32::from(ev.position.x - drag.start_pos.x);
+        let dy = f32::from(ev.position.y - drag.start_pos.y);
+        let max = self.scroll_handle.max_offset();
+        let next_x =
+            (f32::from(drag.start_offset.x) + dx).clamp(-f32::from(max.width).max(0.0), 0.0);
+        let next_y =
+            (f32::from(drag.start_offset.y) + dy).clamp(-f32::from(max.height).max(0.0), 0.0);
+        self.scroll_handle
+            .set_offset(Point::new(px(next_x), px(next_y)));
+        cx.notify();
+    }
+
+    pub(super) fn on_pan_end(&mut self, _: &MouseUpEvent, _: &mut Window, cx: &mut Context<Self>) {
+        if self.pan_drag.take().is_some() {
+            cx.notify();
+        }
+    }
+
+    fn zoom_to_click(&mut self, pos: Point<Pixels>, cx: &mut Context<Self>) {
+        if matches!(self.zoom, ZoomMode::Custom(s) if s > 1.2) {
+            self.reset_zoom(cx);
+            return;
+        }
+        let now = Instant::now();
+        let old_visual = self
+            .anims
+            .zoom
+            .map(|a| a.value_at(now).0)
+            .unwrap_or_else(|| self.zoom_scale());
+        let target_scale = 2.2_f32;
+        let target_zoom = ZoomMode::Custom(target_scale);
+        let vp = self.viewport_size.get();
+        let origin = self.viewport_origin.get();
+        let click_x = (f32::from(pos.x) - origin.0).clamp(0.0, vp.0);
+        let click_y = (f32::from(pos.y) - origin.1).clamp(0.0, vp.1);
+        let offset = self.scroll_handle.offset();
+        let from_xy = (f32::from(offset.x), f32::from(offset.y));
+
+        let (next_x, next_y) = if self.layout == PageLayout::ContinuousScroll {
+            self.continuous_zoom_target(vp, (click_x, click_y), from_xy, target_zoom)
+        } else {
+            self.single_page_zoom_target(vp, (click_x, click_y), from_xy, target_zoom)
+        };
+
+        self.zoom = target_zoom;
+        self.anims.zoom = Some(ZoomAnim::new(old_visual, target_scale));
+        self.anims.scroll = Some(ScrollAnim::new_xy(from_xy, (next_x, next_y)));
+        self.ensure_anim_loop(cx);
+        cx.notify();
+    }
+
+    fn single_page_zoom_target(
+        &self,
+        vp: (f32, f32),
+        click: (f32, f32),
+        offset: (f32, f32),
+        target_zoom: ZoomMode,
+    ) -> (f32, f32) {
+        let (raw_w, raw_h) = self
+            .page_dimensions
+            .get(&self.current_page)
+            .copied()
+            .unwrap_or((DEFAULT_PAGE_RAW_W, DEFAULT_PAGE_RAW_H));
+        let (old_pw, old_ph) = compute_draw_size_for_dims(raw_w, raw_h, vp, self.zoom);
+        let old_pad_x = ((vp.0 - old_pw) * 0.5).max(16.0);
+        let old_pad_y = ((vp.1 - old_ph) * 0.5).max(16.0);
+        let u = ((click.0 - offset.0 - old_pad_x) / old_pw.max(1.0)).clamp(0.0, 1.0);
+        let v = ((click.1 - offset.1 - old_pad_y) / old_ph.max(1.0)).clamp(0.0, 1.0);
+
+        let (new_pw, new_ph) = compute_draw_size_for_dims(raw_w, raw_h, vp, target_zoom);
+        let new_pad_x = ((vp.0 - new_pw) * 0.5).max(16.0);
+        let new_pad_y = ((vp.1 - new_ph) * 0.5).max(16.0);
+        let max_w = (new_pw + new_pad_x + 16.0 - vp.0).max(0.0);
+        let max_h = (new_ph + new_pad_y + 16.0 - vp.1).max(0.0);
+        let next_x = -((new_pad_x + u * new_pw) - vp.0 * 0.5).clamp(0.0, max_w);
+        let next_y = -((new_pad_y + v * new_ph) - vp.1 * 0.5).clamp(0.0, max_h);
+        (next_x, next_y)
+    }
+
+    fn continuous_zoom_target(
+        &mut self,
+        vp: (f32, f32),
+        click: (f32, f32),
+        offset: (f32, f32),
+        target_zoom: ZoomMode,
+    ) -> (f32, f32) {
+        let content_y = click.1 - offset.1;
+        let (hit_idx, u, v) = {
+            let old_slots = self.ensure_continuous_layout(vp, self.zoom);
+            let hit_idx = find_active_page(old_slots, content_y);
+            if let Some(slot) = old_slots.get(hit_idx) {
+                let pad_x = ((vp.0 - slot.width) * 0.5).max(16.0);
+                let u = ((click.0 - offset.0 - pad_x) / slot.width.max(1.0)).clamp(0.0, 1.0);
+                let v = ((content_y - slot.y_top) / slot.height.max(1.0)).clamp(0.0, 1.0);
+                (hit_idx, u, v)
+            } else {
+                (0, 0.5, 0.5)
+            }
+        };
+        let new_slots = self.compute_continuous_layout(vp, target_zoom);
+        let max_pw = new_slots.iter().map(|s| s.width).fold(0.0_f32, f32::max);
+        let total_h = new_slots
+            .last()
+            .map(|s| s.y_top + s.height + SCROLL_PAD_Y)
+            .unwrap_or(0.0);
+        let max_w = (vp.0.max(max_pw + 32.0) - vp.0).max(0.0);
+        let max_h = (total_h - vp.1).max(0.0);
+        if let Some(slot) = new_slots.get(hit_idx) {
+            let pad_x = ((vp.0 - slot.width) * 0.5).max(16.0);
+            let next_x = -((pad_x + u * slot.width) - vp.0 * 0.5).clamp(0.0, max_w);
+            let next_y = -((slot.y_top + v * slot.height) - vp.1 * 0.5).clamp(0.0, max_h);
+            (next_x, next_y)
+        } else {
+            (0.0, 0.0)
+        }
+    }
+}
