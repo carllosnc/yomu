@@ -227,6 +227,9 @@ impl PdfSelectionState {
                 MouseButton::Left,
                 cx.listener(move |view, ev: &gpui::MouseDownEvent, _, cx| {
                     view.quote_overlay.context_menu_pos = None;
+                    if ev.modifiers.control || ev.modifiers.platform || ev.modifiers.alt {
+                        return;
+                    }
                     view.pdf_selection.handle_mouse_down(page, ev.position);
                     cx.notify();
                 }),
@@ -246,6 +249,9 @@ impl PdfSelectionState {
                 }),
             )
             .on_mouse_move(cx.listener(move |view, ev: &gpui::MouseMoveEvent, _, cx| {
+                if view.pan_drag.is_some() {
+                    return;
+                }
                 if view.pdf_selection.handle_mouse_move(page, ev.position) {
                     cx.notify();
                 }
@@ -253,6 +259,9 @@ impl PdfSelectionState {
             .on_mouse_up(
                 MouseButton::Left,
                 cx.listener(move |view, ev: &gpui::MouseUpEvent, _, cx| {
+                    if view.pan_drag.is_some() {
+                        return;
+                    }
                     if let Some(target) = view.pdf_selection.handle_mouse_up(page, ev.position) {
                         match target {
                             PdfLinkTarget::Uri(url) => cx.open_url(&url),
