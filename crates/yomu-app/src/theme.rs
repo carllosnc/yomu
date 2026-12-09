@@ -1,4 +1,4 @@
-//! Design tokens for Desk Rust based on the Tailwind CSS Zinc palette.
+//! Design tokens for Yomu based on a pure `#000000` neutral monochrome palette.
 
 #![allow(dead_code)]
 
@@ -6,18 +6,18 @@ use gpui::{Hsla, Pixels, px, rgb, rgba};
 use yomu_core::ThemeMode;
 use yomu_shared::ReaderTheme;
 
-pub const ACCENT_HEX: u32 = 0x2fe50b;
+pub const ACCENT_HEX: u32 = 0xe5e5e5;
 pub const BG_OLED_BLACK_HEX: u32 = 0x000000;
-pub const BG_READER_SURFACE_HEX: u32 = 0x161616;
-pub const ZINC_50_HEX: u32 = 0xfafafa;
-pub const ZINC_100_HEX: u32 = 0xf4f4f5;
-pub const ZINC_200_HEX: u32 = 0xe4e4e7;
-pub const ZINC_400_HEX: u32 = 0xa1a1aa;
-pub const ZINC_500_HEX: u32 = 0x71717a;
-pub const ZINC_700_HEX: u32 = 0x3f3f46;
-pub const ZINC_800_HEX: u32 = 0x27272a;
-pub const ZINC_900_HEX: u32 = 0x18181b;
-pub const ZINC_950_HEX: u32 = 0x09090b;
+pub const BG_READER_SURFACE_HEX: u32 = 0x0d0d0d;
+pub const NEUTRAL_50_HEX: u32 = 0xfafafa;
+pub const NEUTRAL_100_HEX: u32 = 0xf5f5f5;
+pub const NEUTRAL_200_HEX: u32 = 0xe5e5e5;
+pub const NEUTRAL_400_HEX: u32 = 0xa3a3a3;
+pub const NEUTRAL_500_HEX: u32 = 0x737373;
+pub const NEUTRAL_700_HEX: u32 = 0x262626;
+pub const NEUTRAL_800_HEX: u32 = 0x1a1a1a;
+pub const NEUTRAL_900_HEX: u32 = 0x0d0d0d;
+pub const NEUTRAL_950_HEX: u32 = 0x000000;
 
 /// Resolved color palette for a given [`ThemeMode`].
 #[derive(Debug, Clone, Copy)]
@@ -39,10 +39,10 @@ impl ThemePalette {
                 text_muted: text_secondary(),
             },
             ThemeMode::Light => Self {
-                bg: rgb(ZINC_50_HEX).into(),
-                surface: rgb(ZINC_200_HEX).into(),
-                text: rgb(ZINC_950_HEX).into(),
-                text_muted: rgb(ZINC_500_HEX).into(),
+                bg: rgb(NEUTRAL_50_HEX).into(),
+                surface: rgb(NEUTRAL_200_HEX).into(),
+                text: rgb(NEUTRAL_950_HEX).into(),
+                text_muted: rgb(NEUTRAL_500_HEX).into(),
             },
         }
     }
@@ -61,47 +61,117 @@ pub fn accent() -> Hsla {
 }
 
 pub fn bg_base() -> Hsla {
-    rgb(ZINC_950_HEX).into()
+    rgb(NEUTRAL_950_HEX).into()
 }
 
 pub fn surface_low() -> Hsla {
-    rgb(ZINC_900_HEX).into()
+    rgb(NEUTRAL_900_HEX).into()
 }
 
 pub fn surface_med() -> Hsla {
-    rgb(ZINC_800_HEX).into()
+    rgb(NEUTRAL_800_HEX).into()
 }
 
 pub fn surface_high() -> Hsla {
-    rgb(ZINC_700_HEX).into()
+    rgb(NEUTRAL_700_HEX).into()
 }
 
 pub fn text_primary() -> Hsla {
-    rgb(ZINC_100_HEX).into()
+    rgb(NEUTRAL_100_HEX).into()
 }
 
 pub fn text_secondary() -> Hsla {
-    rgb(ZINC_400_HEX).into()
+    rgb(NEUTRAL_400_HEX).into()
 }
 
 pub fn text_muted() -> Hsla {
-    rgb(ZINC_500_HEX).into()
+    rgb(NEUTRAL_500_HEX).into()
 }
 
 pub fn text_on_accent() -> Hsla {
-    rgb(ZINC_950_HEX).into()
+    rgb(NEUTRAL_950_HEX).into()
 }
 
 pub fn border_subtle() -> Hsla {
-    rgba(0xffffff1a).into()
+    rgba(0xffffff18).into()
 }
 
 pub fn radius_md() -> Pixels {
-    px(8.0)
+    px(10.0)
 }
 
 pub fn radius_lg() -> Pixels {
     px(12.0)
+}
+
+/// Visual state for standardized 3D tactile buttons.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ButtonState {
+    Default,
+    Selected,
+    Success,
+    Disabled,
+}
+
+/// Resolved color and bevel tokens for a [`ButtonState`].
+#[derive(Debug, Clone, Copy)]
+pub struct ButtonTokens {
+    pub face: Hsla,
+    pub hover_face: Hsla,
+    pub border: Hsla,
+    pub hover_border: Hsla,
+    pub lip: Hsla,
+    pub fg: Hsla,
+    pub icon_fg: Hsla,
+    pub lip_px: f32,
+}
+
+impl ButtonTokens {
+    /// Returns the standardized 3D dark-monochrome tokens for a button state.
+    pub fn for_state(state: ButtonState) -> Self {
+        match state {
+            ButtonState::Default => Self {
+                face: rgb(0x1f1f1f).into(),
+                hover_face: rgb(0x262626).into(),
+                border: rgb(0x383838).into(),
+                hover_border: rgb(0x444444).into(),
+                lip: rgb(0x050505).into(),
+                fg: rgb(0xe5e5e5).into(),
+                icon_fg: rgb(0xe5e5e5).into(),
+                lip_px: 3.0,
+            },
+            ButtonState::Selected => Self {
+                face: rgb(0x3d3d3d).into(),
+                hover_face: rgb(0x454545).into(),
+                border: rgb(0x636363).into(),
+                hover_border: rgb(0x707070).into(),
+                lip: rgb(0x121212).into(),
+                fg: rgb(0xfafafa).into(),
+                icon_fg: rgb(0x4ade80).into(),
+                lip_px: 2.0,
+            },
+            ButtonState::Success => Self {
+                face: rgb(0x1c261f).into(),
+                hover_face: rgb(0x1c261f).into(),
+                border: rgb(0x284a34).into(),
+                hover_border: rgb(0x284a34).into(),
+                lip: rgb(0x08100b).into(),
+                fg: rgb(0xf0fdf4).into(),
+                icon_fg: rgb(0x22c55e).into(),
+                lip_px: 3.0,
+            },
+            ButtonState::Disabled => Self {
+                face: rgb(0x141414).into(),
+                hover_face: rgb(0x141414).into(),
+                border: rgb(0x1f1f1f).into(),
+                hover_border: rgb(0x1f1f1f).into(),
+                lip: rgb(0x050505).into(),
+                fg: text_muted(),
+                icon_fg: text_muted(),
+                lip_px: 1.0,
+            },
+        }
+    }
 }
 
 /// Resolved colors for book text reading themes.
@@ -119,18 +189,18 @@ impl ReaderColors {
     pub fn for_theme(theme: ReaderTheme) -> Self {
         match theme {
             ReaderTheme::Dark => Self {
-                bg: rgb(0x111113).into(),
-                surface: rgb(0x1c1c20).into(),
-                text: rgb(0xe4e4e7).into(),
-                muted: rgb(0xa1a1aa).into(),
-                quote_border: rgb(0x3f3f46).into(),
+                bg: rgb(0x000000).into(),
+                surface: rgb(0x0d0d0d).into(),
+                text: rgb(0xe5e5e5).into(),
+                muted: rgb(0xa3a3a3).into(),
+                quote_border: rgb(0x262626).into(),
             },
             ReaderTheme::Light => Self {
-                bg: rgb(0xfafaf9).into(),
-                surface: rgb(0xf0f0ee).into(),
-                text: rgb(0x18181b).into(),
-                muted: rgb(0x71717a).into(),
-                quote_border: rgb(0xd4d4d8).into(),
+                bg: rgb(0xfafafa).into(),
+                surface: rgb(0xf0f0f0).into(),
+                text: rgb(0x171717).into(),
+                muted: rgb(0x737373).into(),
+                quote_border: rgb(0xd4d4d4).into(),
             },
             ReaderTheme::Sepia => Self {
                 bg: rgb(0xf4ecd8).into(),
