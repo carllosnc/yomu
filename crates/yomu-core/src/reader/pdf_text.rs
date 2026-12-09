@@ -87,9 +87,12 @@ impl PdfTextPage {
                 let g_cy = g.y + g.height * 0.5;
                 let line_jump = (g_cy - p_cy).abs() > line_h * 0.75 || g.x + g.width * 0.5 < p.x;
                 if line_jump {
+                    if out.ends_with(' ') {
+                        out.pop();
+                    }
                     out.push('\n');
                     line_h = g.height;
-                } else {
+                } else if !p.text.ends_with(' ') {
                     let gap = g.x - (p.x + p.width);
                     if gap > line_h * 0.40 {
                         out.push(' ');
@@ -125,6 +128,7 @@ pub(crate) fn extract_page_text(page: &Page<'_>) -> Result<PdfTextPage> {
         page_w: page_w as f64,
         page_h: page_h as f64,
         glyphs: Vec::new(),
+        pending_space: false,
     };
     interpret_page(page, &mut ctx, &mut collector);
 
@@ -137,6 +141,7 @@ struct TextCollector {
     page_w: f64,
     page_h: f64,
     glyphs: Vec<PdfGlyphBox>,
+    pending_space: bool,
 }
 
 impl<'a> Device<'a> for TextCollector {
@@ -158,6 +163,7 @@ impl<'a> Device<'a> for TextCollector {
                 BfString::String(s) => s,
             };
             if text.trim().is_empty() {
+                self.pending_space = true;
                 continue;
             }
             let t = props.transform * glyph.transform();
@@ -177,18 +183,28 @@ impl<'a> Device<'a> for TextCollector {
                 }
             };
             let mapped = t.transform_rect_bbox(rect);
-            let adv_w = adv
-                .map(|a| {
-                    let p0 = t * Point::ZERO;
-                    let p1 = t * Point::new(f64::from(a), 0.0);
-                    (p1.x - p0.x).abs() / self.page_w
-                })
+            let adv_right = adv
+                .map(|a| (t * Point::new(f64::from(a), 0.0)).x / self.page_w)
                 .unwrap_or(0.0);
-            let x = (mapped.x0 / self.page_w).clamp(0.0, 1.0) as f32;
+            let raw_x = (mapped.x0 / self.page_w).clamp(0.0, 1.0);
+            let raw_right = (mapped.x1 / self.page_w).max(adv_right).clamp(0.0, 1.0);
+            let x = raw_x as f32;
             let y = (mapped.y0 / self.page_h).clamp(0.0, 1.0) as f32;
-            let ink_w = (mapped.x1 - mapped.x0).abs() / self.page_w;
-            let w = ink_w.max(adv_w).clamp(0.002, 1.0) as f32;
+            let w = (raw_right - raw_x).clamp(0.002, 1.0) as f32;
             let h = ((mapped.y1 - mapped.y0).abs() / self.page_h).clamp(0.005, 1.0) as f32;
+
+            if self.pending_space {
+                if let Some(last) = self.glyphs.last_mut() {
+                    let lh = last.height.max(h).max(0.01);
+                    let same_line = ((y + h * 0.5) - (last.y + last.height * 0.5)).abs()
+                        <= lh * 0.75
+                        && (x + w * 0.5) >= last.x;
+                    if same_line && !last.text.ends_with(' ') {
+                        last.text.push(' ');
+                    }
+                }
+                self.pending_space = false;
+            }
 
             self.glyphs.push(PdfGlyphBox {
                 text,
@@ -263,45 +279,25 @@ mod tests {
     use std::fs;
     use tempfile::TempDir;
 
+    fn g(text: &str, x: f32, y: f32, width: f32, height: f32) -> PdfGlyphBox {
+        PdfGlyphBox {
+            text: text.into(),
+            x,
+            y,
+            width,
+            height,
+        }
+    }
+
     #[test]
     fn select_range_and_selected_string_handles_lines_and_spaces() {
         let page = PdfTextPage {
             glyphs: vec![
-                PdfGlyphBox {
-                    text: "H".into(),
-                    x: 0.10,
-                    y: 0.10,
-                    width: 0.02,
-                    height: 0.03,
-                },
-                PdfGlyphBox {
-                    text: "i".into(),
-                    x: 0.12,
-                    y: 0.10,
-                    width: 0.01,
-                    height: 0.03,
-                },
-                PdfGlyphBox {
-                    text: "!".into(),
-                    x: 0.16,
-                    y: 0.10,
-                    width: 0.01,
-                    height: 0.03,
-                },
-                PdfGlyphBox {
-                    text: "O".into(),
-                    x: 0.10,
-                    y: 0.20,
-                    width: 0.02,
-                    height: 0.03,
-                },
-                PdfGlyphBox {
-                    text: "K".into(),
-                    x: 0.12,
-                    y: 0.20,
-                    width: 0.02,
-                    height: 0.03,
-                },
+                g("H", 0.10, 0.10, 0.02, 0.03),
+                g("i", 0.12, 0.10, 0.01, 0.03),
+                g("!", 0.16, 0.10, 0.01, 0.03),
+                g("O", 0.10, 0.20, 0.02, 0.03),
+                g("K", 0.12, 0.20, 0.02, 0.03),
             ],
         };
 
@@ -315,134 +311,24 @@ mod tests {
         // Reproduce "co bri r,\nta n to" where 'i'/'l'/'t' have narrow ink boxes
         // and ascenders shift ink-top y relative to 'o'/'a'.
         let glyphs = vec![
-            // "cobrir," on baseline y=0.12
-            PdfGlyphBox {
-                text: "c".into(),
-                x: 0.100,
-                y: 0.108,
-                width: 0.010,
-                height: 0.012,
-            },
-            PdfGlyphBox {
-                text: "o".into(),
-                x: 0.112,
-                y: 0.108,
-                width: 0.010,
-                height: 0.012,
-            },
-            PdfGlyphBox {
-                text: "b".into(),
-                x: 0.124,
-                y: 0.100,
-                width: 0.010,
-                height: 0.020,
-            },
-            PdfGlyphBox {
-                text: "r".into(),
-                x: 0.136,
-                y: 0.108,
-                width: 0.007,
-                height: 0.012,
-            },
-            PdfGlyphBox {
-                text: "i".into(),
-                x: 0.145,
-                y: 0.100,
-                width: 0.003,
-                height: 0.020,
-            },
-            PdfGlyphBox {
-                text: "r".into(),
-                x: 0.155,
-                y: 0.108,
-                width: 0.007,
-                height: 0.012,
-            },
-            PdfGlyphBox {
-                text: ",".into(),
-                x: 0.164,
-                y: 0.116,
-                width: 0.004,
-                height: 0.008,
-            },
-            // "tanto melhor" on baseline y=0.16
-            PdfGlyphBox {
-                text: "t".into(),
-                x: 0.100,
-                y: 0.142,
-                width: 0.006,
-                height: 0.018,
-            },
-            PdfGlyphBox {
-                text: "a".into(),
-                x: 0.111,
-                y: 0.148,
-                width: 0.010,
-                height: 0.012,
-            },
-            PdfGlyphBox {
-                text: "n".into(),
-                x: 0.123,
-                y: 0.148,
-                width: 0.010,
-                height: 0.012,
-            },
-            PdfGlyphBox {
-                text: "t".into(),
-                x: 0.135,
-                y: 0.142,
-                width: 0.006,
-                height: 0.018,
-            },
-            PdfGlyphBox {
-                text: "o".into(),
-                x: 0.146,
-                y: 0.148,
-                width: 0.010,
-                height: 0.012,
-            },
-            PdfGlyphBox {
-                text: "m".into(),
-                x: 0.168,
-                y: 0.148,
-                width: 0.015,
-                height: 0.012,
-            },
-            PdfGlyphBox {
-                text: "e".into(),
-                x: 0.185,
-                y: 0.148,
-                width: 0.010,
-                height: 0.012,
-            },
-            PdfGlyphBox {
-                text: "l".into(),
-                x: 0.197,
-                y: 0.140,
-                width: 0.003,
-                height: 0.020,
-            },
-            PdfGlyphBox {
-                text: "h".into(),
-                x: 0.207,
-                y: 0.140,
-                width: 0.010,
-                height: 0.020,
-            },
-            PdfGlyphBox {
-                text: "o".into(),
-                x: 0.219,
-                y: 0.148,
-                width: 0.010,
-                height: 0.012,
-            },
-            PdfGlyphBox {
-                text: "r".into(),
-                x: 0.231,
-                y: 0.148,
-                width: 0.007,
-                height: 0.012,
-            },
+            g("c", 0.100, 0.108, 0.010, 0.012),
+            g("o", 0.112, 0.108, 0.010, 0.012),
+            g("b", 0.124, 0.100, 0.010, 0.020),
+            g("r", 0.136, 0.108, 0.007, 0.012),
+            g("i", 0.145, 0.100, 0.003, 0.020),
+            g("r", 0.155, 0.108, 0.007, 0.012),
+            g(",", 0.164, 0.116, 0.004, 0.008),
+            g("t", 0.100, 0.142, 0.006, 0.018),
+            g("a", 0.111, 0.148, 0.010, 0.012),
+            g("n", 0.123, 0.148, 0.010, 0.012),
+            g("t", 0.135, 0.142, 0.006, 0.018),
+            g("o", 0.146, 0.148, 0.010, 0.012),
+            g("m", 0.168, 0.148, 0.015, 0.012),
+            g("e", 0.185, 0.148, 0.010, 0.012),
+            g("l", 0.197, 0.140, 0.003, 0.020),
+            g("h", 0.207, 0.140, 0.010, 0.020),
+            g("o", 0.219, 0.148, 0.010, 0.012),
+            g("r", 0.231, 0.148, 0.007, 0.012),
         ];
         let page = PdfTextPage { glyphs };
         let all: Vec<usize> = (0..page.glyphs.len()).collect();
@@ -488,5 +374,17 @@ mod tests {
         let text_page = reader.extract_text(0).expect("extract_text");
         let extracted: String = text_page.glyphs.iter().map(|g| g.text.as_str()).collect();
         assert_eq!(extracted, "Hello");
+    }
+
+    #[test]
+    fn preserves_explicit_spaces_without_doubling_on_line_jump() {
+        let page = PdfTextPage {
+            glyphs: vec![
+                g("a ", 0.10, 0.10, 0.02, 0.03),
+                g("b ", 0.122, 0.10, 0.02, 0.03),
+                g("c", 0.10, 0.20, 0.02, 0.03),
+            ],
+        };
+        assert_eq!(page.selected_string(&[0, 1, 2]), "a b\nc");
     }
 }
