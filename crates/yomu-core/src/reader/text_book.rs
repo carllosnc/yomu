@@ -1,5 +1,6 @@
 //! Reader for `.epub`, `.txt`, and `.md` books.
 
+use std::collections::HashMap;
 use std::fs;
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -11,6 +12,8 @@ use crate::library::MediaFormat;
 use crate::reader::epub_parse::{
     extract_xhtml_title, parent_zip_dir, parse_container_opf_path, parse_opf, parse_xhtml_blocks,
 };
+use crate::reader::epub_sanitize::{decode_text_bytes, percent_decode};
+use crate::reader::epub_toc::{parse_nav_toc, parse_ncx_toc};
 
 /// A structured content block within a book chapter.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -42,15 +45,21 @@ pub struct Chapter {
     pub title: String,
     /// Ordered content blocks.
     pub blocks: Vec<TextBlock>,
+    /// Mapping from XHTML element `id`/`name` anchor to the first block index at or after it.
+    pub anchors: HashMap<String, usize>,
 }
 
-/// Table of contents entry pointing to a chapter index.
+/// Table of contents entry pointing to a chapter index and optional anchor fragment.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TocEntry {
     /// Display title in the table of contents.
     pub title: String,
     /// Zero-based index into the book's chapters.
     pub chapter_index: usize,
+    /// Optional `#fragment` anchor inside the chapter's XHTML file.
+    pub fragment: Option<String>,
+    /// Zero-based nesting depth in the table of contents hierarchy.
+    pub depth: usize,
 }
 
 /// Extracted book metadata.
@@ -113,6 +122,8 @@ impl TextBookReader {
                 toc: vec![TocEntry {
                     title: title.unwrap_or_else(|| "Document".to_string()),
                     chapter_index: 0,
+                    fragment: None,
+                    depth: 0,
                 }],
             });
         }
@@ -124,27 +135,19 @@ impl TextBookReader {
         let opf_xml = read_zip_string(&mut archive, &opf_path)?;
         let opf_dir = parent_zip_dir(&opf_path);
 
-        let (metadata, spine_hrefs) = parse_opf(&opf_xml, &opf_dir)?;
-        let toc = spine_hrefs
-            .iter()
-            .enumerate()
-            .map(|(idx, href)| {
-                let title = read_zip_string(&mut archive, href)
-                    .ok()
-                    .and_then(|html| extract_xhtml_title(&html))
-                    .unwrap_or_else(|| format!("Chapter {}", idx + 1));
-                TocEntry {
-                    title,
-                    chapter_index: idx,
-                }
-            })
-            .collect();
+        let opf = parse_opf(&opf_xml, &opf_dir)?;
+        let toc = build_epub_toc(
+            &mut archive,
+            &opf.spine_hrefs,
+            opf.nav_href.as_deref(),
+            opf.ncx_href.as_deref(),
+        );
 
         Ok(Self {
             path: path.to_path_buf(),
             format,
-            metadata,
-            spine_hrefs,
+            metadata: opf.metadata,
+            spine_hrefs: opf.spine_hrefs,
             toc,
         })
     }
@@ -185,6 +188,7 @@ impl TextBookReader {
                 Ok(Chapter {
                     title,
                     blocks: parse_plain_text(&text),
+                    anchors: HashMap::new(),
                 })
             }
             BookFormat::Md => {
@@ -192,6 +196,7 @@ impl TextBookReader {
                 Ok(Chapter {
                     title,
                     blocks: parse_markdown(&text),
+                    anchors: HashMap::new(),
                 })
             }
             BookFormat::Epub => {
@@ -201,10 +206,11 @@ impl TextBookReader {
                 let html = read_zip_string(&mut archive, href)?;
                 let chapter_dir = parent_zip_dir(href);
                 let parsed_title = extract_xhtml_title(&html).unwrap_or(title);
-                let blocks = parse_xhtml_blocks(&html, &chapter_dir)?;
+                let (blocks, anchors) = parse_xhtml_blocks(&html, &chapter_dir)?;
                 Ok(Chapter {
                     title: parsed_title,
                     blocks,
+                    anchors,
                 })
             }
         }
@@ -231,18 +237,104 @@ impl TextBookReader {
     }
 }
 
+fn build_epub_toc(
+    archive: &mut ZipArchive<fs::File>,
+    spine_hrefs: &[String],
+    nav_href: Option<&str>,
+    ncx_href: Option<&str>,
+) -> Vec<TocEntry> {
+    let nav_entries = nav_href
+        .and_then(|href| {
+            let xml = read_zip_string(archive, href).ok()?;
+            let dir = parent_zip_dir(href);
+            Some(parse_nav_toc(&xml, &dir))
+        })
+        .unwrap_or_default();
+
+    let raw_entries = if !nav_entries.is_empty() {
+        nav_entries
+    } else {
+        ncx_href
+            .and_then(|href| {
+                let xml = read_zip_string(archive, href).ok()?;
+                let dir = parent_zip_dir(href);
+                Some(parse_ncx_toc(&xml, &dir))
+            })
+            .unwrap_or_default()
+    };
+
+    let mapped: Vec<TocEntry> = raw_entries
+        .into_iter()
+        .filter_map(|entry| {
+            let chapter_index = spine_hrefs
+                .iter()
+                .position(|s| s.eq_ignore_ascii_case(&entry.href))?;
+            Some(TocEntry {
+                title: entry.title,
+                chapter_index,
+                fragment: entry.fragment,
+                depth: entry.depth,
+            })
+        })
+        .collect();
+
+    if !mapped.is_empty() {
+        return mapped;
+    }
+
+    spine_hrefs
+        .iter()
+        .enumerate()
+        .map(|(idx, href)| {
+            let title = read_zip_string(archive, href)
+                .ok()
+                .and_then(|html| extract_xhtml_title(&html))
+                .unwrap_or_else(|| format!("Chapter {}", idx + 1));
+            TocEntry {
+                title,
+                chapter_index: idx,
+                fragment: None,
+                depth: 0,
+            }
+        })
+        .collect()
+}
+
 fn read_zip_bytes(archive: &mut ZipArchive<fs::File>, name: &str) -> Result<Vec<u8>> {
+    let resolved_name = resolve_zip_entry_name(archive, name);
     let mut entry = archive
-        .by_name(name)
+        .by_name(&resolved_name)
         .map_err(|e| YomuError::Archive(format!("{name}: {e}")))?;
     let mut buf = Vec::with_capacity(entry.size() as usize);
     entry.read_to_end(&mut buf)?;
     Ok(buf)
 }
 
+fn resolve_zip_entry_name(archive: &ZipArchive<fs::File>, name: &str) -> String {
+    let normalized = percent_decode(name).replace('\\', "/");
+    let trimmed = normalized.trim_start_matches('/');
+    let mut exact_ci: Option<String> = None;
+
+    for entry_name in archive.file_names() {
+        if entry_name == name || entry_name == trimmed {
+            return entry_name.to_string();
+        }
+        let entry_norm = entry_name.replace('\\', "/");
+        if entry_norm
+            .trim_start_matches('/')
+            .eq_ignore_ascii_case(trimmed)
+            && exact_ci.is_none()
+        {
+            exact_ci = Some(entry_name.to_string());
+        }
+    }
+
+    exact_ci.unwrap_or_else(|| trimmed.to_string())
+}
+
 fn read_zip_string(archive: &mut ZipArchive<fs::File>, name: &str) -> Result<String> {
     let bytes = read_zip_bytes(archive, name)?;
-    String::from_utf8(bytes).map_err(|e| YomuError::Parse(e.to_string()))
+    Ok(decode_text_bytes(&bytes))
 }
 
 fn parse_plain_text(text: &str) -> Vec<TextBlock> {
