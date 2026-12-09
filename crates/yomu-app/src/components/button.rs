@@ -163,6 +163,48 @@ where
     )
 }
 
+/// Renders a compact circular 3D text button matching [`hud_icon_btn`] dimensions.
+pub fn hud_compact_text_btn<F>(
+    id: &'static str,
+    label: impl Into<gpui::SharedString>,
+    on_click: F,
+) -> gpui::Stateful<gpui::Div>
+where
+    F: Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+{
+    let tokens = ButtonTokens::for_state(ButtonState::Default);
+    let radius = px(9999.0);
+    let lip = tokens.lip_px;
+    let pressed_pt = (lip - 1.0).max(1.0);
+
+    let face = div()
+        .w(px(32.0))
+        .h(px(32.0))
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(radius)
+        .bg(tokens.face)
+        .border_1()
+        .border_color(tokens.border)
+        .text_color(tokens.fg)
+        .text_size(px(10.0))
+        .font_weight(FontWeight::SEMIBOLD)
+        .hover(move |s| s.bg(tokens.hover_face).border_color(tokens.hover_border))
+        .child(label.into());
+
+    div()
+        .id(id)
+        .rounded(radius)
+        .bg(tokens.lip)
+        .pb(px(lip))
+        .shadow_sm()
+        .cursor_pointer()
+        .active(move |s| s.pt(px(pressed_pt)).pb(px(1.0)))
+        .on_click(on_click)
+        .child(face)
+}
+
 /// Renders a compact pill HUD button with optional leading icon and 3D styling.
 pub fn hud_pill_btn<F>(
     id: &'static str,
