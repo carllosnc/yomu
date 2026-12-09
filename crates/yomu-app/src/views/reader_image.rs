@@ -419,8 +419,10 @@ impl Render for ImageReaderView {
             .when(self.pan_drag.is_some(), |d| d.cursor_grabbing())
             .on_scroll_wheel(cx.listener(Self::on_wheel))
             .on_mouse_down(MouseButton::Left, cx.listener(Self::on_pan_start))
+            .on_mouse_down(MouseButton::Middle, cx.listener(Self::on_pan_start))
             .on_mouse_move(cx.listener(Self::on_pan_move))
             .on_mouse_up(MouseButton::Left, cx.listener(Self::on_pan_end))
+            .on_mouse_up(MouseButton::Middle, cx.listener(Self::on_pan_end))
             .child(vp_tracker)
             .child(body_inner);
 
