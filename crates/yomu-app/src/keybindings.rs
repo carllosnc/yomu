@@ -1,8 +1,8 @@
 use gpui::{App, KeyBinding};
 
 use crate::actions::{
-    BackToLibrary, CopySelection, Decrement, Increment, NextPage, PrevPage, QuitApp, ResetCounter,
-    ResetZoom, ScrollDown, ScrollUp, ToggleDirection, ToggleFullscreen, ToggleLanguage,
+    ActivateSelected, BackToLibrary, CopySelection, NextFolder, NextPage, PrevFolder, PrevPage,
+    QuitApp, ResetZoom, ScrollDown, ScrollUp, ToggleDirection, ToggleFullscreen, ToggleLanguage,
     ToggleLayout, ZoomIn, ZoomOut,
 };
 
@@ -18,20 +18,24 @@ pub fn register_keybindings(cx: &mut App) {
         KeyBinding::new("pageup", ScrollUp, None),
         KeyBinding::new("down", ScrollDown, None),
         KeyBinding::new("pagedown", ScrollDown, None),
+        KeyBinding::new("enter", ActivateSelected, None),
+        KeyBinding::new("tab", NextFolder, None),
+        KeyBinding::new("shift-tab", PrevFolder, None),
         KeyBinding::new("escape", BackToLibrary, None),
         KeyBinding::new("d", ToggleDirection, None),
         KeyBinding::new("v", ToggleLayout, None),
         KeyBinding::new("=", ZoomIn, None),
         KeyBinding::new("+", ZoomIn, None),
+        KeyBinding::new("ctrl-=", ZoomIn, None),
+        KeyBinding::new("ctrl-+", ZoomIn, None),
         KeyBinding::new("-", ZoomOut, None),
+        KeyBinding::new("ctrl--", ZoomOut, None),
         KeyBinding::new("0", ResetZoom, None),
+        KeyBinding::new("ctrl-0", ResetZoom, None),
         KeyBinding::new("f", ToggleFullscreen, None),
         KeyBinding::new("f11", ToggleFullscreen, None),
-        KeyBinding::new("r", ResetCounter, None),
         KeyBinding::new("l", ToggleLanguage, None),
         KeyBinding::new("ctrl-q", QuitApp, None),
         KeyBinding::new("ctrl-c", CopySelection, None),
-        KeyBinding::new("ctrl-=", Increment, None),
-        KeyBinding::new("ctrl--", Decrement, None),
     ]);
 }
