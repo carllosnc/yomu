@@ -3,6 +3,10 @@
 use serde::{Deserialize, Serialize};
 
 mod epub_parse;
+mod epub_sanitize;
+#[cfg(test)]
+mod epub_tests;
+mod epub_toc;
 pub mod image_archive;
 pub mod pdf;
 pub mod pdf_links;
