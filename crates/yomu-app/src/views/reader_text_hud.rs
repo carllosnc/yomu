@@ -7,8 +7,8 @@ use gpui::{
 use yomu_core::{QuoteCardInput, QuoteLocation};
 use yomu_shared::ReaderTheme;
 
-use crate::assets::{ICON_ARROW_LEFT, ICON_ARROW_RIGHT, ICON_BOOK, ICON_MINUS, ICON_PLUS, icon};
-use crate::components::{hud_icon_btn, hud_pill_btn};
+use crate::assets::{ICON_ARROW_LEFT, ICON_ARROW_RIGHT, ICON_BOOK, ICON_MINUS, ICON_PLUS};
+use crate::components::{hud_back_btn, hud_icon_btn, hud_pill_btn};
 use crate::theme::{self, ReaderColors};
 use crate::views::reader_image::ReaderBackEvent;
 use crate::views::reader_text::TextReaderView;
@@ -75,26 +75,11 @@ impl TextReaderView {
                     .flex()
                     .items_center()
                     .gap_3()
-                    .child(
-                        div()
-                            .id("text-reader-back")
-                            .cursor_pointer()
-                            .px_2p5()
-                            .py_1()
-                            .rounded(theme::radius_md())
-                            .bg(colors.bg)
-                            .flex()
-                            .items_center()
-                            .gap_1p5()
-                            .on_click(cx.listener(|_, _, _, cx| cx.emit(ReaderBackEvent)))
-                            .child(icon(ICON_ARROW_LEFT, 14.0, colors.text))
-                            .child(
-                                div()
-                                    .text_sm()
-                                    .text_color(colors.text)
-                                    .child(self.strings.back_to_library),
-                            ),
-                    )
+                    .child(hud_back_btn(
+                        "text-reader-back",
+                        self.strings.back_to_library,
+                        cx.listener(|_, _, _, cx| cx.emit(ReaderBackEvent)),
+                    ))
                     .child(
                         div()
                             .text_sm()
