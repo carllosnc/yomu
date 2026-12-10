@@ -5,6 +5,7 @@ use std::collections::HashMap;
 use roxmltree::Node;
 
 use crate::error::{Result, YomuError};
+use crate::reader::epub_blocks::{collect_list_blocks, collect_p_blocks};
 use crate::reader::epub_sanitize::{
     parse_xml_with_repair, percent_decode, strip_fragment_and_query, strip_html_tags_fallback,
 };
@@ -291,7 +292,11 @@ pub(super) fn parse_xhtml_blocks(
     }
 }
 
-fn record_anchor(node: Node<'_, '_>, block_idx: usize, anchors: &mut HashMap<String, usize>) {
+pub(super) fn record_anchor(
+    node: Node<'_, '_>,
+    block_idx: usize,
+    anchors: &mut HashMap<String, usize>,
+) {
     if let Some(id) = node.attribute("id").or_else(|| {
         (node.tag_name().name() == "a")
             .then(|| node.attribute("name"))
@@ -303,36 +308,37 @@ fn record_anchor(node: Node<'_, '_>, block_idx: usize, anchors: &mut HashMap<Str
 }
 
 fn is_block_tag(tag: &str) -> bool {
-    matches!(
-        tag,
-        "h1" | "h2"
-            | "h3"
-            | "h4"
-            | "h5"
-            | "h6"
-            | "p"
-            | "blockquote"
-            | "div"
-            | "section"
-            | "article"
-            | "main"
-            | "aside"
-            | "header"
-            | "footer"
-            | "figure"
-            | "figcaption"
-            | "ul"
-            | "ol"
-            | "li"
-            | "pre"
-            | "table"
-            | "tr"
-            | "td"
-            | "th"
-            | "img"
-            | "svg"
-            | "hr"
-    )
+    const BLOCK_TAGS: &[&str] = &[
+        "h1",
+        "h2",
+        "h3",
+        "h4",
+        "h5",
+        "h6",
+        "p",
+        "blockquote",
+        "div",
+        "section",
+        "article",
+        "main",
+        "aside",
+        "header",
+        "footer",
+        "figure",
+        "figcaption",
+        "ul",
+        "ol",
+        "li",
+        "pre",
+        "table",
+        "tr",
+        "td",
+        "th",
+        "img",
+        "svg",
+        "hr",
+    ];
+    BLOCK_TAGS.contains(&tag)
 }
 
 fn flush_inline_buf(buf: &mut String, blocks: &mut Vec<TextBlock>) {
@@ -385,7 +391,11 @@ fn collect_inline_or_images(
     }
 }
 
-fn collect_svg_images(node: Node<'_, '_>, chapter_dir: &str, blocks: &mut Vec<TextBlock>) {
+pub(super) fn collect_svg_images(
+    node: Node<'_, '_>,
+    chapter_dir: &str,
+    blocks: &mut Vec<TextBlock>,
+) {
     for desc in node.descendants().filter(|n| n.has_tag_name("image")) {
         let href = desc.attribute("href").or_else(|| {
             desc.attributes()
@@ -401,7 +411,7 @@ fn collect_svg_images(node: Node<'_, '_>, chapter_dir: &str, blocks: &mut Vec<Te
     }
 }
 
-fn collect_xhtml_blocks(
+pub(super) fn collect_xhtml_blocks(
     node: Node<'_, '_>,
     chapter_dir: &str,
     blocks: &mut Vec<TextBlock>,
@@ -439,18 +449,22 @@ fn collect_xhtml_blocks(
                     blocks.push(TextBlock::Heading { level, text });
                 }
             }
-            "p" => {
-                let mut p_buf = String::new();
-                for p_child in child.children() {
-                    collect_inline_or_images(p_child, chapter_dir, &mut p_buf, blocks, anchors);
-                }
-                flush_inline_buf(&mut p_buf, blocks);
-            }
+            "p" => collect_p_blocks(child, chapter_dir, blocks, anchors),
             "blockquote" => {
                 if let Some(text) = trimmed_text(child) {
                     blocks.push(TextBlock::Quote(text));
                 }
             }
+            "ul" | "ol" => collect_list_blocks(child, tag == "ol", chapter_dir, blocks, anchors),
+            "li" => {
+                if let Some(text) = trimmed_text(child) {
+                    blocks.push(TextBlock::ListItem {
+                        marker: "•".into(),
+                        text,
+                    });
+                }
+            }
+            "hr" => blocks.push(TextBlock::Separator),
             "img" => {
                 if let Some(src) = child.attribute("src") {
                     blocks.push(TextBlock::ImageRef {
