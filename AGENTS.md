@@ -18,7 +18,7 @@ Technical specifications, operational standards, and architectural guidelines fo
 ## 2. Cargo Workspace Structure
 
 ```text
-desk_rust/
+yomu/
 ├── Cargo.toml                 # Root workspace manifest & release profiles
 ├── CHANGELOG.md               # Version history (Keep a Changelog)
 ├── RELEASING.md               # Standardized release workflow, SemVer & CI/CD guide
@@ -78,7 +78,7 @@ cargo run -p yomu-app
 
 - **Rust Edition**: `2024`.
 - **Workspace Dependencies**: Declare shared dependencies in root `Cargo.toml` under `[workspace.dependencies]` and reference them in member crates with `{ workspace = true }`.
-- **Documentation**: `desk-core` and `desk-shared` enable `#![warn(missing_docs)]`. Document all `pub` types, fields, variants, and functions concisely.
+- **Documentation**: `yomu-core` and `yomu-shared` enable `#![warn(missing_docs)]`. Document all `pub` types, fields, variants, and functions concisely.
 - **Error Handling**:
   - Use `thiserror` for library error definitions (`YomuError`).
   - Do not use `unwrap()` or `expect()` in runtime code or within the UI render loop.
@@ -99,14 +99,14 @@ cargo run -p yomu-app
 Follow these established patterns when adding features:
 
 1. **New Action & Keybinding**:
-   - Declare the action in `crates/desk-app/src/actions.rs` inside `actions!(desk_app, [...])`.
-   - Bind the shortcut in `crates/desk-app/src/keybindings.rs`.
+   - Declare the action in `crates/yomu-app/src/actions.rs` inside `actions!(yomu_app, [...])`.
+   - Bind the shortcut in `crates/yomu-app/src/keybindings.rs`.
    - Handle it in the view via `.on_action(cx.listener(Self::on_my_action))`.
 2. **New Reusable UI Component**:
-   - Add a focused module under `crates/desk-app/src/components/` (see `components/button.rs`), export it in `components/mod.rs`, and style exclusively with tokens from `theme.rs`.
+   - Add a focused module under `crates/yomu-app/src/components/` (see `components/button.rs`), export it in `components/mod.rs`, and style exclusively with tokens from `theme.rs`.
 3. **New Persistent Setting & Localization**:
-   - Add the field with a sensible default to `AppSettings` in `crates/desk-shared/src/settings.rs` (`#[serde(default)]` preserves backwards compatibility).
-   - Add localized labels to `Strings` in `crates/desk-shared/src/i18n.rs` for both `Language::En` and `Language::Pt`.
+   - Add the field with a sensible default to `AppSettings` in `crates/yomu-shared/src/settings.rs` (`#[serde(default)]` preserves backwards compatibility).
+   - Add localized labels to `Strings` in `crates/yomu-shared/src/i18n.rs` for both `Language::En` and `Language::Pt`.
 4. **New Embedded SVG Icon**:
-   - Define `pub const ICON_NAME: &str = "icons/name.svg";` and add its inline `<svg ...>` markup to `embedded_svg()` in `crates/desk-app/src/assets.rs`.
+   - Define `pub const ICON_NAME: &str = "icons/name.svg";` and add its inline `<svg ...>` markup to `embedded_svg()` in `crates/yomu-app/src/assets.rs`.
    - Render it with `assets::icon(ICON_NAME, size_px, color)`.
