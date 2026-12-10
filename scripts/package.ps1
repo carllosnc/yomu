@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-    Packages Desk Rust into a standalone redistributable zip archive for Windows.
+    Packages Yomu into a standalone redistributable zip archive for Windows.
 .PARAMETER OutDir
     Output directory for the packaged release (defaults to 'dist').
 #>
@@ -32,25 +32,25 @@ if (-not (Get-Command "fxc.exe" -ErrorAction SilentlyContinue)) {
 }
 
 # 3. Build release binary
-Write-Host "Building Desk Rust v$version (desk-app) in Release mode (LTO + opt-level=3 + strip)..."
+Write-Host "Building Yomu v$version (yomu-app) in Release mode (LTO + opt-level=3 + strip)..."
 Push-Location $rootDir
 try {
-    cargo build --release -p desk-app
+    cargo build --release -p yomu-app
     if ($LASTEXITCODE -ne 0) {
-        throw "Failed to build desk-app in release mode."
+        throw "Failed to build yomu-app in release mode."
     }
 } finally {
     Pop-Location
 }
 
-$releaseExe = Join-Path $rootDir "target\release\desk_rust.exe"
+$releaseExe = Join-Path $rootDir "target\release\yomu.exe"
 if (-not (Test-Path $releaseExe)) {
     throw "Executable not found at $releaseExe"
 }
 
 # 4. Prepare staging folder
 $distRoot = Join-Path $rootDir $OutDir
-$bundleName = "desk-rust-v$version-windows-x86_64"
+$bundleName = "yomu-v$version-windows-x86_64"
 $stageDir = Join-Path $distRoot $bundleName
 
 if (Test-Path $stageDir) {
@@ -59,7 +59,7 @@ if (Test-Path $stageDir) {
 New-Item -ItemType Directory -Force -Path $stageDir | Out-Null
 
 Write-Host "Copying files to $stageDir..."
-Copy-Item $releaseExe -Destination (Join-Path $stageDir "desk_rust.exe")
+Copy-Item $releaseExe -Destination (Join-Path $stageDir "yomu.exe")
 Copy-Item (Join-Path $rootDir "README.md") -Destination $stageDir
 Copy-Item (Join-Path $rootDir "LICENSE") -Destination $stageDir
 
@@ -79,11 +79,11 @@ $hashFile = "$zipPath.sha256"
 
 $zipItem = Get-Item $zipPath
 $zipMb = [math]::Round($zipItem.Length / 1MB, 2)
-$exeItem = Get-Item (Join-Path $stageDir "desk_rust.exe")
+$exeItem = Get-Item (Join-Path $stageDir "yomu.exe")
 $exeMb = [math]::Round($exeItem.Length / 1MB, 2)
 
 Write-Host "=================================================" -ForegroundColor Green
-Write-Host "Desk Rust v$version package created successfully!" -ForegroundColor Green
+Write-Host "Yomu v$version package created successfully!" -ForegroundColor Green
 Write-Host " - Executable : $exeMb MB"
 Write-Host " - ZIP Archive: $zipPath ($zipMb MB)"
 Write-Host " - SHA256     : $hash"
