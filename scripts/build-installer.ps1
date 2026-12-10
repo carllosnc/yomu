@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-    Builds the Inno Setup installer executable (.exe) for Desk Rust on Windows.
+    Builds the Inno Setup installer executable (.exe) for Yomu on Windows.
 .PARAMETER OutDir
     Output directory for the compiled installer (defaults to 'dist').
 #>
@@ -32,12 +32,12 @@ if (-not (Get-Command "fxc.exe" -ErrorAction SilentlyContinue)) {
 }
 
 # 3. Compile release binary
-Write-Host "Building Desk Rust v$version (desk-app) in Release mode (opt-level=3, LTO)..."
+Write-Host "Building Yomu v$version (yomu-app) in Release mode (opt-level=3, LTO)..."
 Push-Location $rootDir
 try {
-    cargo build --release -p desk-app
+    cargo build --release -p yomu-app
     if ($LASTEXITCODE -ne 0) {
-        throw "Failed to build desk-app in release mode."
+        throw "Failed to build yomu-app in release mode."
     }
 } finally {
     Pop-Location
@@ -85,7 +85,7 @@ if ($LASTEXITCODE -ne 0) {
     throw "Inno Setup compilation failed."
 }
 
-$installerExe = Join-Path $distDir "desk-rust-v$version-windows-x86_64-setup.exe"
+$installerExe = Join-Path $distDir "yomu-v$version-windows-x86_64-setup.exe"
 if (Test-Path $installerExe) {
     Write-Host "Computing SHA256 checksum..."
     $hash = (Get-FileHash -Path $installerExe -Algorithm SHA256).Hash.ToLower()
