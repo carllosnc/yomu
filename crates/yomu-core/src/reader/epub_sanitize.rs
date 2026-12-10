@@ -27,50 +27,28 @@ pub(super) fn decode_text_bytes(bytes: &[u8]) -> String {
 
 fn decode_utf16(bytes: &[u8], little_endian: bool) -> String {
     let (chunks, _) = bytes.as_chunks::<2>();
-    let units: Vec<u16> = chunks
-        .iter()
-        .map(|&c| {
-            if little_endian {
-                u16::from_le_bytes(c)
-            } else {
-                u16::from_be_bytes(c)
-            }
-        })
-        .collect();
+    let convert = if little_endian {
+        u16::from_le_bytes
+    } else {
+        u16::from_be_bytes
+    };
+    let units: Vec<u16> = chunks.iter().map(|&c| convert(c)).collect();
     let s = String::from_utf16_lossy(&units);
     s.strip_prefix('\u{FEFF}').unwrap_or(&s).to_string()
 }
 
-fn windows_1252_char(b: u8) -> char {
-    match b {
-        0x80 => '\u{20AC}',
-        0x82 => '\u{201A}',
-        0x83 => '\u{0192}',
-        0x84 => '\u{201E}',
-        0x85 => '\u{2026}',
-        0x86 => '\u{2020}',
-        0x87 => '\u{2021}',
-        0x88 => '\u{02C6}',
-        0x89 => '\u{2030}',
-        0x8A => '\u{0160}',
-        0x8B => '\u{2039}',
-        0x8C => '\u{0152}',
-        0x8E => '\u{017D}',
-        0x91 => '\u{2018}',
-        0x92 => '\u{2019}',
-        0x93 => '\u{201C}',
-        0x94 => '\u{201D}',
-        0x95 => '\u{2022}',
-        0x96 => '\u{2013}',
-        0x97 => '\u{2014}',
-        0x98 => '\u{02DC}',
-        0x99 => '\u{2122}',
-        0x9A => '\u{0161}',
-        0x9B => '\u{203A}',
-        0x9C => '\u{0153}',
-        0x9E => '\u{017E}',
-        0x9F => '\u{0178}',
-        _ => b as char,
+const CP1252_80_9F: [char; 32] = [
+    '\u{20AC}', '\u{0081}', '\u{201A}', '\u{0192}', '\u{201E}', '\u{2026}', '\u{2020}', '\u{2021}',
+    '\u{02C6}', '\u{2030}', '\u{0160}', '\u{2039}', '\u{0152}', '\u{008D}', '\u{017D}', '\u{008F}',
+    '\u{0090}', '\u{2018}', '\u{2019}', '\u{201C}', '\u{201D}', '\u{2022}', '\u{2013}', '\u{2014}',
+    '\u{02DC}', '\u{2122}', '\u{0161}', '\u{203A}', '\u{0153}', '\u{009D}', '\u{017E}', '\u{0178}',
+];
+
+pub(super) fn windows_1252_char(b: u8) -> char {
+    if (0x80..=0x9F).contains(&b) {
+        CP1252_80_9F[(b - 0x80) as usize]
+    } else {
+        b as char
     }
 }
 
@@ -101,12 +79,7 @@ pub(super) fn percent_decode(input: &str) -> String {
 }
 
 fn hex_val(b: u8) -> Option<u8> {
-    match b {
-        b'0'..=b'9' => Some(b - b'0'),
-        b'a'..=b'f' => Some(b - b'a' + 10),
-        b'A'..=b'F' => Some(b - b'A' + 10),
-        _ => None,
-    }
+    (b as char).to_digit(16).map(|d| d as u8)
 }
 
 /// Normalizes XML/XHTML entities and prepares a string for `roxmltree`.
@@ -287,10 +260,10 @@ fn html_entity_code(entity: &str) -> Option<u32> {
     Some(code)
 }
 
-/// Strips `<!DOCTYPE ...>` declarations and self-closes HTML5 void tags.
+/// Strips `<!DOCTYPE ...>` declarations, quotes unquoted attributes, and self-closes HTML5 void tags.
 pub(super) fn repair_html5_for_xml(input: &str) -> String {
     let without_doctype = strip_doctype(input);
-    self_close_void_tags(&without_doctype)
+    repair_html_tags(&without_doctype)
 }
 
 fn strip_doctype(input: &str) -> String {
@@ -328,7 +301,7 @@ fn strip_doctype(input: &str) -> String {
     input.to_string()
 }
 
-fn self_close_void_tags(input: &str) -> String {
+fn repair_html_tags(input: &str) -> String {
     const VOID_TAGS: &[&str] = &[
         "area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "param",
         "source", "track", "wbr",
@@ -351,14 +324,21 @@ fn self_close_void_tags(input: &str) -> String {
             .unwrap_or("")
             .to_ascii_lowercase();
 
-        if !inner.starts_with('!')
-            && !inner.starts_with('?')
-            && !inner.starts_with('/')
-            && VOID_TAGS.contains(&tag_name.as_str())
-            && !inner.trim_end().ends_with('/')
-        {
-            out.push_str(&tag_slice[..tag_slice.len() - 1]);
-            out.push_str("/>");
+        if !inner.starts_with('!') && !inner.starts_with('?') && !inner.starts_with('/') {
+            let trimmed = inner.trim_end();
+            let self_closed = trimmed.ends_with('/');
+            let body = if self_closed {
+                trimmed[..trimmed.len() - 1].trim_end()
+            } else {
+                inner
+            };
+            out.push('<');
+            push_quoted_tag_attrs(body, &mut out);
+            if self_closed || VOID_TAGS.contains(&tag_name.as_str()) {
+                out.push_str("/>");
+            } else {
+                out.push('>');
+            }
         } else {
             out.push_str(tag_slice);
         }
@@ -366,6 +346,43 @@ fn self_close_void_tags(input: &str) -> String {
     }
     out.push_str(rest);
     out
+}
+
+fn push_quoted_tag_attrs(tag_body: &str, out: &mut String) {
+    let bytes = tag_body.as_bytes();
+    let mut i = 0;
+    let mut quote: Option<u8> = None;
+    while i < bytes.len() {
+        let ch = tag_body[i..].chars().next().unwrap_or('\0');
+        let clen = ch.len_utf8();
+        if let Some(q) = quote {
+            out.push(ch);
+            i += clen;
+            if bytes[i - clen] == q {
+                quote = None;
+            }
+            continue;
+        }
+        out.push(ch);
+        i += clen;
+        if ch == '"' || ch == '\'' {
+            quote = Some(ch as u8);
+        } else if ch == '=' {
+            while i < bytes.len() && bytes[i].is_ascii_whitespace() {
+                out.push(bytes[i] as char);
+                i += 1;
+            }
+            if i < bytes.len() && bytes[i] != b'"' && bytes[i] != b'\'' {
+                out.push('"');
+                while i < bytes.len() && !bytes[i].is_ascii_whitespace() {
+                    let vch = tag_body[i..].chars().next().unwrap_or('\0');
+                    out.push(if vch == '"' { '\'' } else { vch });
+                    i += vch.len_utf8();
+                }
+                out.push('"');
+            }
+        }
+    }
 }
 
 fn find_tag_end(s: &str) -> Option<usize> {
@@ -404,25 +421,78 @@ where
     f(&doc)
 }
 
-/// Last-resort plain-text extraction when an EPUB XHTML file is too malformed for XML parsing.
+/// Last-resort plain-text extraction when an EPUB/MOBI HTML file is too malformed for XML parsing.
 pub(super) fn strip_html_tags_fallback(html: &str) -> Vec<TextBlock> {
     let sanitized = sanitize_xml_entities(html);
+    let bytes = sanitized.as_bytes();
     let mut out = String::with_capacity(sanitized.len());
-    let mut in_tag = false;
-    for ch in sanitized.chars() {
-        match ch {
-            '<' => {
-                in_tag = true;
+    let mut i = 0usize;
+    let mut skip_depth = 0usize;
+
+    while i < bytes.len() {
+        if bytes[i] == b'<'
+            && let Some(rel_end) = sanitized[i..].find('>')
+        {
+            let tag_raw = &sanitized[i + 1..i + rel_end];
+            let trimmed = tag_raw.trim();
+            let is_closing = trimmed.starts_with('/');
+            let name = trimmed
+                .trim_start_matches('/')
+                .split(|c: char| c.is_whitespace() || c == '/')
+                .next()
+                .unwrap_or("")
+                .to_ascii_lowercase();
+
+            if matches!(name.as_str(), "head" | "script" | "style") {
+                if !is_closing && !trimmed.ends_with('/') {
+                    skip_depth += 1;
+                } else if is_closing && skip_depth > 0 {
+                    skip_depth -= 1;
+                }
+            } else if skip_depth == 0 && name == "br" {
+                out.push(' ');
+            } else if skip_depth == 0 && is_fallback_block_tag(&name) {
                 out.push('\n');
             }
-            '>' => in_tag = false,
-            _ if !in_tag => out.push(ch),
-            _ => {}
+            i += rel_end + 1;
+            continue;
         }
+
+        let ch = sanitized[i..].chars().next().unwrap_or('\0');
+        if skip_depth == 0 {
+            out.push(ch);
+        }
+        i += ch.len_utf8();
     }
+
     out.lines()
         .map(|l| l.split_whitespace().collect::<Vec<_>>().join(" "))
         .filter(|l| !l.is_empty())
         .map(TextBlock::Paragraph)
         .collect()
+}
+
+fn is_fallback_block_tag(name: &str) -> bool {
+    const BLOCK_TAGS: &[&str] = &[
+        "p",
+        "div",
+        "hr",
+        "h1",
+        "h2",
+        "h3",
+        "h4",
+        "h5",
+        "h6",
+        "li",
+        "ul",
+        "ol",
+        "blockquote",
+        "tr",
+        "section",
+        "article",
+        "header",
+        "footer",
+        "pre",
+    ];
+    BLOCK_TAGS.contains(&name)
 }
