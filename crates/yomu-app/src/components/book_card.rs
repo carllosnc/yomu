@@ -23,6 +23,7 @@ fn format_badge_style(format: MediaFormat) -> (&'static str, gpui::Hsla, gpui::H
         MediaFormat::ImageFolder => ("IMG", 0x142419, 0x274731, 0x7cc492),
         MediaFormat::Pdf => ("PDF", 0x291619, 0x4f272d, 0xe38a94),
         MediaFormat::Epub => ("EPUB", 0x262111, 0x473d1e, 0xd9be6c),
+        MediaFormat::Mobi => ("MOBI", 0x162426, 0x2a454a, 0x76c7d1),
         MediaFormat::Txt => ("TXT", 0x1b1e24, 0x333944, 0x9aa5b5),
         MediaFormat::Md => ("MD", 0x171b2b, 0x2d3554, 0x8ca2e6),
     };
