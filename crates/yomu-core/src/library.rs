@@ -26,6 +26,8 @@ pub enum MediaFormat {
     Pdf,
     /// EPUB e-book (`.epub`).
     Epub,
+    /// Mobipocket e-book (`.mobi`).
+    Mobi,
     /// Plain text file (`.txt`).
     Txt,
     /// Markdown file (`.md`).
@@ -43,6 +45,7 @@ impl MediaFormat {
             "cbt" | "tar" => Some(Self::Cbt),
             "pdf" => Some(Self::Pdf),
             "epub" => Some(Self::Epub),
+            "mobi" => Some(Self::Mobi),
             "txt" => Some(Self::Txt),
             "md" | "markdown" => Some(Self::Md),
             _ => None,
@@ -55,7 +58,7 @@ impl MediaFormat {
             Self::Cbz | Self::Cbr | Self::Cb7 | Self::Cbt | Self::ImageFolder | Self::Pdf => {
                 MediaKind::Comic
             }
-            Self::Epub | Self::Txt | Self::Md => MediaKind::Book,
+            Self::Epub | Self::Mobi | Self::Txt | Self::Md => MediaKind::Book,
         }
     }
 
@@ -124,11 +127,20 @@ impl LibraryScanner {
     pub fn scan(roots: &[PathBuf]) -> Result<LibraryTree> {
         let mut nodes = Vec::new();
         for root in roots {
-            if root.is_dir() {
-                nodes.push(scan_category(root, root)?);
+            if let Some(node) = Self::scan_one(root)? {
+                nodes.push(node);
             }
         }
         Ok(LibraryTree { roots: nodes })
+    }
+
+    /// Scans a single root directory into a [`CategoryNode`], returning `None` if it is not a directory.
+    pub fn scan_one(root: &Path) -> Result<Option<CategoryNode>> {
+        if !root.is_dir() {
+            return Ok(None);
+        }
+        let (node, _) = scan_category_inner(root, root)?;
+        Ok(Some(node))
     }
 }
 
@@ -136,6 +148,20 @@ fn is_hidden(path: &Path) -> bool {
     path.file_name()
         .and_then(|n| n.to_str())
         .is_some_and(|name| name.starts_with('.'))
+}
+
+fn is_ignored_dir(path: &Path) -> bool {
+    if is_hidden(path) {
+        return true;
+    }
+    if path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .is_some_and(|name| name.eq_ignore_ascii_case("node_modules"))
+    {
+        return true;
+    }
+    path.join("CACHEDIR.TAG").is_file()
 }
 
 fn display_name(path: &Path) -> String {
@@ -165,41 +191,26 @@ fn make_item_id(root: &Path, path: &Path) -> String {
         .join("/")
 }
 
-fn is_leaf_image_folder(dir: &Path) -> Result<bool> {
-    let mut has_image = false;
-    let Ok(entries) = fs::read_dir(dir) else {
-        return Ok(false);
-    };
-    for entry in entries.flatten() {
-        let path = entry.path();
-        if is_hidden(&path) {
-            continue;
-        }
-        if path.is_dir() {
-            return Ok(false);
-        }
-        if MediaFormat::from_path(&path).is_some() {
-            return Ok(false);
-        }
-        if MediaFormat::is_supported_image(&path) {
-            has_image = true;
-        }
-    }
-    Ok(has_image)
-}
-
-fn scan_category(root: &Path, dir: &Path) -> Result<CategoryNode> {
+fn scan_category_inner(root: &Path, dir: &Path) -> Result<(CategoryNode, bool)> {
     let mut subcategories = Vec::new();
     let mut items = Vec::new();
+    let mut has_image = false;
 
     if let Ok(entries) = fs::read_dir(dir) {
         for entry in entries.flatten() {
             let path = entry.path();
-            if is_hidden(&path) {
+            let Ok(ft) = entry.file_type() else {
+                continue;
+            };
+            if ft.is_symlink() {
                 continue;
             }
-            if path.is_dir() {
-                if is_leaf_image_folder(&path)? {
+            if ft.is_dir() {
+                if is_ignored_dir(&path) {
+                    continue;
+                }
+                let (sub_node, sub_has_image) = scan_category_inner(root, &path)?;
+                if sub_node.subcategories.is_empty() && sub_node.items.is_empty() && sub_has_image {
                     items.push(LibraryItem {
                         id: make_item_id(root, &path),
                         title: item_title(&path, MediaFormat::ImageFolder),
@@ -208,16 +219,20 @@ fn scan_category(root: &Path, dir: &Path) -> Result<CategoryNode> {
                         kind: MediaKind::Comic,
                     });
                 } else {
-                    subcategories.push(scan_category(root, &path)?);
+                    subcategories.push(sub_node);
                 }
-            } else if let Some(format) = MediaFormat::from_path(&path) {
-                items.push(LibraryItem {
-                    id: make_item_id(root, &path),
-                    title: item_title(&path, format),
-                    path,
-                    format,
-                    kind: format.kind(),
-                });
+            } else if !is_hidden(&path) {
+                if let Some(format) = MediaFormat::from_path(&path) {
+                    items.push(LibraryItem {
+                        id: make_item_id(root, &path),
+                        title: item_title(&path, format),
+                        path,
+                        format,
+                        kind: format.kind(),
+                    });
+                } else if MediaFormat::is_supported_image(&path) {
+                    has_image = true;
+                }
             }
         }
     }
@@ -225,12 +240,15 @@ fn scan_category(root: &Path, dir: &Path) -> Result<CategoryNode> {
     subcategories.sort_by(|a, b| natural_cmp(&a.name, &b.name));
     items.sort_by(|a, b| natural_cmp(&a.title, &b.title));
 
-    Ok(CategoryNode {
-        name: display_name(dir),
-        path: dir.to_path_buf(),
-        subcategories,
-        items,
-    })
+    Ok((
+        CategoryNode {
+            name: display_name(dir),
+            path: dir.to_path_buf(),
+            subcategories,
+            items,
+        },
+        has_image,
+    ))
 }
 
 #[cfg(test)]
@@ -318,5 +336,12 @@ mod tests {
                 MediaFormat::Pdf
             ]
         );
+    }
+
+    #[test]
+    fn from_path_recognizes_mobi_as_book() {
+        let format = MediaFormat::from_path(Path::new("book.mobi"));
+        assert_eq!(format, Some(MediaFormat::Mobi));
+        assert_eq!(format.map(MediaFormat::kind), Some(MediaKind::Book));
     }
 }
