@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use gpui::{Context, ScrollWheelEvent, Window, point, px};
-use yomu_core::LibraryScanner;
+use yomu_core::{LibraryScanner, LibraryTree};
 use yomu_shared::item_key;
 
 use crate::views::find_category;
@@ -19,6 +19,61 @@ impl LibraryView {
             return true;
         }
         false
+    }
+
+    /// Scans all configured library roots on a background thread, updating progressively.
+    pub fn scan_libraries(&mut self, roots: Vec<PathBuf>, cx: &mut Context<Self>) {
+        self.tree = LibraryTree::default();
+        self.invalidate_visible();
+        if roots.is_empty() {
+            self.scanning = false;
+            cx.notify();
+            return;
+        }
+        self.scan_roots_incremental(roots, cx);
+    }
+
+    /// Scans newly added library roots and appends them without clearing existing roots.
+    pub fn scan_additional_roots(&mut self, new_roots: Vec<PathBuf>, cx: &mut Context<Self>) {
+        if !new_roots.is_empty() {
+            self.scan_roots_incremental(new_roots, cx);
+        }
+    }
+
+    fn scan_roots_incremental(&mut self, roots: Vec<PathBuf>, cx: &mut Context<Self>) {
+        self.scanning = true;
+        cx.notify();
+
+        let executor = cx.background_executor().clone();
+        cx.spawn(async move |this, cx| {
+            for root in roots {
+                let result = executor
+                    .spawn(async move { LibraryScanner::scan_one(&root) })
+                    .await;
+                let keep_going = this
+                    .update(cx, |view, cx| {
+                        if let Ok(Some(node)) = result
+                            && !view.tree.roots.iter().any(|r| r.path == node.path)
+                        {
+                            view.expanded.insert(node.path.clone());
+                            view.tree.roots.push(node);
+                            view.invalidate_visible();
+                        }
+                        cx.notify();
+                        true
+                    })
+                    .unwrap_or(false);
+                if !keep_going {
+                    break;
+                }
+            }
+            let _ = this.update(cx, |view, cx| {
+                view.scanning = false;
+                view.schedule_missing_covers(cx);
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     /// Removes a library root from the in-memory tree and clears its cached view state.
