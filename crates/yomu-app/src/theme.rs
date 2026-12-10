@@ -147,7 +147,7 @@ impl ButtonTokens {
                 hover_border: rgb(0x707070).into(),
                 lip: rgb(0x121212).into(),
                 fg: rgb(0xfafafa).into(),
-                icon_fg: rgb(0x4ade80).into(),
+                icon_fg: rgb(0xfacc15).into(),
                 lip_px: 2.0,
             },
             ButtonState::Success => Self {
