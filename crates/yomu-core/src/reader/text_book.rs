@@ -1,4 +1,4 @@
-//! Reader for `.epub`, `.txt`, and `.md` books.
+//! Reader for `.epub`, `.mobi`, `.txt`, and `.md` books.
 
 use std::collections::HashMap;
 use std::fs;
@@ -14,6 +14,37 @@ use crate::reader::epub_parse::{
 };
 use crate::reader::epub_sanitize::{decode_text_bytes, percent_decode};
 use crate::reader::epub_toc::{parse_nav_toc, parse_ncx_toc};
+use crate::reader::mobi_parse::{index_mobi, read_mobi_cover, read_mobi_section_html};
+
+/// Inline font and link style extracted from HTML emphasis, strong, and anchor tags.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum InlineStyleKind {
+    /// Italic text (`<i>`, `<em>`, `<cite>`).
+    Italic,
+    /// Bold text (`<b>`, `<strong>`).
+    Bold,
+    /// Combined bold and italic text.
+    BoldItalic,
+    /// Hyperlink text (`<a href="...">`).
+    Link,
+    /// Italic hyperlink text.
+    LinkItalic,
+    /// Bold hyperlink text.
+    LinkBold,
+    /// Combined bold and italic hyperlink text.
+    LinkBoldItalic,
+}
+
+/// Byte-range inline style span within a [`TextBlock::RichParagraph`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TextSpan {
+    /// Inclusive UTF-8 start byte offset in `text`.
+    pub start: usize,
+    /// Exclusive UTF-8 end byte offset in `text`.
+    pub end: usize,
+    /// Inline style applied to `start..end`.
+    pub style: InlineStyleKind,
+}
 
 /// A structured content block within a book chapter.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -27,8 +58,24 @@ pub enum TextBlock {
     },
     /// Body paragraph.
     Paragraph(String),
+    /// Body paragraph with inline HTML emphasis/bold spans.
+    RichParagraph {
+        /// Normalized plain text.
+        text: String,
+        /// Sorted, non-overlapping inline style spans.
+        spans: Vec<TextSpan>,
+    },
     /// Block quote.
     Quote(String),
+    /// Bulleted or numbered list item.
+    ListItem {
+        /// Display marker (e.g. `"•"` or `"1."`).
+        marker: String,
+        /// Item body text.
+        text: String,
+    },
+    /// Horizontal section/scene divider (`<hr>` or `---`).
+    Separator,
     /// Embedded image reference.
     ImageRef {
         /// Normalized resource path inside the book archive.
@@ -76,11 +123,12 @@ pub struct BookMetadata {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum BookFormat {
     Epub,
+    Mobi,
     Txt,
     Md,
 }
 
-/// Reads `.epub`, `.txt`, and `.md` books into structured chapters.
+/// Reads `.epub`, `.mobi`, `.txt`, and `.md` books into structured chapters.
 #[derive(Debug, Clone)]
 pub struct TextBookReader {
     path: PathBuf,
@@ -91,10 +139,11 @@ pub struct TextBookReader {
 }
 
 impl TextBookReader {
-    /// Opens an `.epub`, `.txt`, or `.md` file.
+    /// Opens an `.epub`, `.mobi`, `.txt`, or `.md` file.
     pub fn open(path: &Path) -> Result<Self> {
         let format = match MediaFormat::from_path(path) {
             Some(MediaFormat::Epub) => BookFormat::Epub,
+            Some(MediaFormat::Mobi) => BookFormat::Mobi,
             Some(MediaFormat::Txt) => BookFormat::Txt,
             Some(MediaFormat::Md) => BookFormat::Md,
             _ => {
@@ -104,6 +153,17 @@ impl TextBookReader {
                 )));
             }
         };
+
+        if format == BookFormat::Mobi {
+            let indexed = index_mobi(path)?;
+            return Ok(Self {
+                path: path.to_path_buf(),
+                format,
+                metadata: indexed.metadata,
+                spine_hrefs: indexed.spine_hrefs,
+                toc: indexed.toc,
+            });
+        }
 
         if format != BookFormat::Epub {
             let title = path
@@ -199,6 +259,15 @@ impl TextBookReader {
                     anchors: HashMap::new(),
                 })
             }
+            BookFormat::Mobi => {
+                let html = read_mobi_section_html(&self.path, index)?;
+                let (blocks, anchors) = parse_xhtml_blocks(&html, "").unwrap_or_default();
+                Ok(Chapter {
+                    title,
+                    blocks,
+                    anchors,
+                })
+            }
             BookFormat::Epub => {
                 let file = fs::File::open(&self.path)?;
                 let mut archive =
@@ -230,6 +299,9 @@ impl TextBookReader {
 
     /// Reads raw bytes for the book cover image, if available.
     pub fn cover_bytes(&self) -> Result<Option<Vec<u8>>> {
+        if self.format == BookFormat::Mobi {
+            return read_mobi_cover(&self.path);
+        }
         match &self.metadata.cover_href {
             Some(href) => self.resource_bytes(href).map(Some),
             None => Ok(None),
@@ -377,12 +449,43 @@ fn parse_markdown(text: &str) -> Vec<TextBlock> {
             if !q.is_empty() {
                 blocks.push(TextBlock::Quote(q));
             }
+        } else if is_markdown_separator(line) {
+            flush_para(&mut para_buf, &mut blocks);
+            blocks.push(TextBlock::Separator);
+        } else if let Some((marker, item)) = parse_markdown_list_item(line) {
+            flush_para(&mut para_buf, &mut blocks);
+            blocks.push(TextBlock::ListItem { marker, text: item });
         } else {
             para_buf.push(line.to_string());
         }
     }
     flush_para(&mut para_buf, &mut blocks);
     blocks
+}
+
+fn is_markdown_separator(line: &str) -> bool {
+    let trimmed = line.replace(' ', "");
+    trimmed.len() >= 3
+        && (trimmed.chars().all(|c| c == '-')
+            || trimmed.chars().all(|c| c == '*')
+            || trimmed.chars().all(|c| c == '_'))
+}
+
+fn parse_markdown_list_item(line: &str) -> Option<(String, String)> {
+    if let Some(rest) = line.strip_prefix("- ").or_else(|| line.strip_prefix("* ")) {
+        let item = rest.trim().to_string();
+        return (!item.is_empty()).then(|| ("•".into(), item));
+    }
+    let digits_end = line.bytes().take_while(|b| b.is_ascii_digit()).count();
+    if digits_end > 0
+        && let Some(rest) = line[digits_end..].strip_prefix(". ")
+    {
+        let item = rest.trim().to_string();
+        if !item.is_empty() {
+            return Some((format!("{}.", &line[..digits_end]), item));
+        }
+    }
+    None
 }
 
 #[cfg(test)]
