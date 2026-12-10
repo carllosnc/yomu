@@ -387,7 +387,7 @@ fn resolve_zip_entry_name(archive: &ZipArchive<fs::File>, name: &str) -> String 
     let trimmed = normalized.trim_start_matches('/');
     let mut exact_ci: Option<String> = None;
 
-    for entry_name in archive.file_names() {
+    for entry_name in archive.file_names().filter_map(|n| n.ok()) {
         if entry_name == name || entry_name == trimmed {
             return entry_name.to_string();
         }

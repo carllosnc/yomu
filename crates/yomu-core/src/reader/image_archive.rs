@@ -129,9 +129,10 @@ fn open_cbz_and_list(path: &Path) -> Result<(Vec<String>, ZipArchive<fs::File>)>
     for i in 0..archive.len() {
         let name = archive
             .name_for_index(i)
-            .ok_or_else(|| YomuError::Archive(format!("missing archive entry {i}")))?;
-        if is_valid_archive_image(name) {
-            pages.push(name.to_string());
+            .ok_or_else(|| YomuError::Archive(format!("missing archive entry {i}")))?
+            .map_err(|e| YomuError::Archive(e.to_string()))?;
+        if is_valid_archive_image(&name) {
+            pages.push(name.into_owned());
         }
     }
     Ok((pages, archive))
@@ -207,13 +208,13 @@ fn read_cbr_page(path: &Path, target: &str) -> Result<Vec<u8>> {
 }
 
 fn list_cb7_pages(path: &Path) -> Result<Vec<String>> {
-    let mut reader = sevenz_rust::SevenZReader::open(path, sevenz_rust::Password::empty())
+    let mut reader = sevenz_rust2::ArchiveReader::open(path, sevenz_rust2::Password::empty())
         .map_err(|e| YomuError::Archive(e.to_string()))?;
     let mut pages = Vec::new();
     reader
         .for_each_entries(|entry, _| {
             if !entry.is_directory() && is_valid_archive_image(&entry.name) {
-                pages.push(entry.name.clone());
+                pages.push(entry.name().to_string());
             }
             Ok(true)
         })
@@ -222,13 +223,13 @@ fn list_cb7_pages(path: &Path) -> Result<Vec<String>> {
 }
 
 fn read_cb7_page(path: &Path, target: &str) -> Result<Vec<u8>> {
-    let mut reader = sevenz_rust::SevenZReader::open(path, sevenz_rust::Password::empty())
+    let mut reader = sevenz_rust2::ArchiveReader::open(path, sevenz_rust2::Password::empty())
         .map_err(|e| YomuError::Archive(e.to_string()))?;
     let mut result: Option<Vec<u8>> = None;
     reader
         .for_each_entries(|entry, r| {
-            if !entry.is_directory() && entry.name == target {
-                let mut buf = Vec::with_capacity(entry.size as usize);
+            if !entry.is_directory() && entry.name() == target {
+                let mut buf = Vec::with_capacity(entry.size() as usize);
                 r.read_to_end(&mut buf)?;
                 result = Some(buf);
                 return Ok(false);
@@ -386,7 +387,7 @@ mod tests {
         fs::write(src.join("02.png"), b"p2").expect("w2");
         fs::write(src.join("01.jpg"), b"p1").expect("w1");
         let cb7 = dir.path().join("manga.cb7");
-        sevenz_rust::compress_to_path(&src, &cb7).expect("compress 7z");
+        sevenz_rust2::compress_to_path(&src, &cb7).expect("compress 7z");
 
         let reader = ImageArchiveReader::open(&cb7).expect("open cb7");
         assert_eq!(reader.page_names(), &["01.jpg", "02.png"]);
