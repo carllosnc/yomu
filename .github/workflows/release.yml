@@ -116,15 +116,15 @@ jobs:
         uses: dtolnay/rust-toolchain@stable
 
       - name: Build release binary
-        run: cargo build --release -p desk-app
+        run: cargo build --release -p yomu-app
 
       - name: Prepare Linux archive
         run: |
           TAG_NAME="${{ inputs.tag_name || github.ref_name }}"
           DIST_DIR="dist"
-          BUNDLE="desk-rust-${TAG_NAME}-linux-x86_64"
+          BUNDLE="yomu-${TAG_NAME}-linux-x86_64"
           mkdir -p "${DIST_DIR}/${BUNDLE}"
-          cp target/release/desk_rust "${DIST_DIR}/${BUNDLE}/desk_rust"
+          cp target/release/yomu "${DIST_DIR}/${BUNDLE}/yomu"
           cp README.md "${DIST_DIR}/${BUNDLE}/"
           cp LICENSE "${DIST_DIR}/${BUNDLE}/"
           tar -czf "${DIST_DIR}/${BUNDLE}.tar.gz" -C "${DIST_DIR}" "${BUNDLE}"
@@ -153,16 +153,16 @@ jobs:
         uses: dtolnay/rust-toolchain@stable
 
       - name: Build release binary
-        run: cargo build --release -p desk-app
+        run: cargo build --release -p yomu-app
 
       - name: Prepare macOS archive
         run: |
           TAG_NAME="${{ inputs.tag_name || github.ref_name }}"
           ARCH=$(uname -m)
           DIST_DIR="dist"
-          BUNDLE="desk-rust-${TAG_NAME}-macos-${ARCH}"
+          BUNDLE="yomu-${TAG_NAME}-macos-${ARCH}"
           mkdir -p "${DIST_DIR}/${BUNDLE}"
-          cp target/release/desk_rust "${DIST_DIR}/${BUNDLE}/desk_rust"
+          cp target/release/yomu "${DIST_DIR}/${BUNDLE}/yomu"
           cp README.md "${DIST_DIR}/${BUNDLE}/"
           cp LICENSE "${DIST_DIR}/${BUNDLE}/"
           tar -czf "${DIST_DIR}/${BUNDLE}.tar.gz" -C "${DIST_DIR}" "${BUNDLE}"
