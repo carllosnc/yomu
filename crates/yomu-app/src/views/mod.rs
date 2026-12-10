@@ -19,8 +19,9 @@ mod reader_text_hud;
 mod reader_text_images;
 mod reader_text_pagination;
 mod reader_text_selection;
+mod reader_text_styling;
 
-pub use library::{AddRootEvent, LibraryView, OpenItemEvent, ReloadAllEvent, RemoveRootEvent};
+pub use library::{AddRootsEvent, LibraryView, OpenItemEvent, ReloadAllEvent, RemoveRootEvent};
 pub use quote_modal::{QuoteModal, QuoteModalCloseEvent};
 pub use reader::{ProgressSavedEvent, ReaderView};
 pub use reader_image::{PdfThemeEvent, ReaderBackEvent};
