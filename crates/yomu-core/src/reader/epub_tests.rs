@@ -35,7 +35,10 @@ fn parses_xhtml_with_doctype_entities_void_tags_and_div_text() {
                 href: "OEBPS/Images/fig 1.png".into(),
                 alt: "Fig 1".into(),
             },
-            TextBlock::Paragraph("First item".into()),
+            TextBlock::ListItem {
+                marker: "•".into(),
+                text: "First item".into(),
+            },
         ]
     );
 }
@@ -182,4 +185,98 @@ fn parses_nested_ncx_toc_fragments_and_chapter_anchors() {
     assert_eq!(blocks.len(), 4);
     assert_eq!(anchors.get("ch1").copied(), Some(0));
     assert_eq!(anchors.get("ch2").copied(), Some(2));
+}
+
+#[test]
+fn parse_xhtml_repairs_unquoted_attributes_and_preserves_br_paragraphs() {
+    let html = r#"<div><p align=center><font size="2">“Line one</font><br></br><font size="2">line two.”</font><a></a><sup><small><a filepos=0000957665>[1]</a></small></sup></p></div>"#;
+    let (blocks, _) = parse_xhtml_blocks(html, "").expect("parse xhtml");
+    assert_eq!(
+        blocks,
+        vec![TextBlock::Paragraph("“Line one line two.”[1]".into())]
+    );
+}
+
+#[test]
+fn parse_xhtml_styles_lists_separators_headings_and_quote_classes() {
+    let html = r#"<div>
+      <p><font size="7">Main Title</font></p>
+      <p class="epigraph">Short epigraph.</p>
+      <hr/>
+      <ol start="3"><li>Third</li><li>Fourth</li></ol>
+    </div>"#;
+    let (blocks, _) = parse_xhtml_blocks(html, "").expect("parse xhtml");
+    assert_eq!(
+        blocks,
+        vec![
+            TextBlock::Heading {
+                level: 1,
+                text: "Main Title".into(),
+            },
+            TextBlock::Quote("Short epigraph.".into()),
+            TextBlock::Separator,
+            TextBlock::ListItem {
+                marker: "3.".into(),
+                text: "Third".into(),
+            },
+            TextBlock::ListItem {
+                marker: "4.".into(),
+                text: "Fourth".into(),
+            },
+        ]
+    );
+}
+
+#[test]
+fn parse_xhtml_preserves_inline_bold_and_italic_spans() {
+    let html = r#"<div><p>Normal <b>bold</b>, <em>italic</em>, and <strong><i>both</i></strong>.</p></div>"#;
+    let (blocks, _) = parse_xhtml_blocks(html, "").expect("parse xhtml");
+    assert_eq!(
+        blocks,
+        vec![TextBlock::RichParagraph {
+            text: "Normal bold, italic, and both.".into(),
+            spans: vec![
+                crate::TextSpan {
+                    start: 7,
+                    end: 11,
+                    style: crate::InlineStyleKind::Bold,
+                },
+                crate::TextSpan {
+                    start: 13,
+                    end: 19,
+                    style: crate::InlineStyleKind::Italic,
+                },
+                crate::TextSpan {
+                    start: 25,
+                    end: 29,
+                    style: crate::InlineStyleKind::BoldItalic,
+                },
+            ],
+        }]
+    );
+}
+
+#[test]
+fn parse_xhtml_preserves_anchor_href_links_and_ignores_anchor_targets() {
+    let html = r##"<div><p><a id="top"></a>See <a href="https://example.com"><b>Example</b></a> or <a href="#note">note</a>.</p></div>"##;
+    let (blocks, anchors) = parse_xhtml_blocks(html, "").expect("parse xhtml");
+    assert_eq!(anchors.get("top"), Some(&0));
+    assert_eq!(
+        blocks,
+        vec![TextBlock::RichParagraph {
+            text: "See Example or note.".into(),
+            spans: vec![
+                crate::TextSpan {
+                    start: 4,
+                    end: 11,
+                    style: crate::InlineStyleKind::LinkBold,
+                },
+                crate::TextSpan {
+                    start: 15,
+                    end: 19,
+                    style: crate::InlineStyleKind::Link,
+                },
+            ],
+        }]
+    );
 }
