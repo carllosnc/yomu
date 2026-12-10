@@ -28,7 +28,7 @@ use crate::actions::{
 use crate::assets::{UI_FONT_FAMILY, YomuAssets};
 use crate::cover_cache::CoverCache;
 use crate::views::{
-    AddRootEvent, LibraryView, OpenItemEvent, PdfThemeEvent, ProgressSavedEvent, ReaderBackEvent,
+    AddRootsEvent, LibraryView, OpenItemEvent, PdfThemeEvent, ProgressSavedEvent, ReaderBackEvent,
     ReaderPrefsEvent, ReaderView, ReloadAllEvent, RemoveRootEvent,
 };
 
@@ -91,13 +91,31 @@ impl YomuApp {
         })
         .detach();
 
-        cx.subscribe(&library_view, |this, _, ev: &AddRootEvent, cx| {
-            if !this.settings.library_roots.contains(&ev.root) {
-                this.settings.library_roots.push(ev.root.clone());
+        cx.subscribe(&library_view, |this, _, ev: &AddRootsEvent, cx| {
+            let mut added_roots = Vec::new();
+            for root in &ev.roots {
+                let already_present = this.settings.library_roots.iter().any(|existing| {
+                    #[cfg(windows)]
+                    {
+                        existing
+                            .as_os_str()
+                            .to_string_lossy()
+                            .eq_ignore_ascii_case(&root.as_os_str().to_string_lossy())
+                    }
+                    #[cfg(not(windows))]
+                    {
+                        existing == root
+                    }
+                });
+                if !already_present {
+                    this.settings.library_roots.push(root.clone());
+                    added_roots.push(root.clone());
+                }
+            }
+            if !added_roots.is_empty() {
                 this.schedule_settings_save(cx);
-                let roots = this.settings.library_roots.clone();
                 this.library_view
-                    .update(cx, |lib, cx| lib.scan_libraries(roots, cx));
+                    .update(cx, |lib, cx| lib.scan_additional_roots(added_roots, cx));
             }
         })
         .detach();
