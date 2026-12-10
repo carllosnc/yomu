@@ -1,4 +1,4 @@
-# Generates PNG and Windows ICO assets for Desk Rust
+# Generates PNG and Windows ICO assets for Yomu
 $assetsDir = Join-Path $PSScriptRoot "..\assets"
 New-Item -ItemType Directory -Force -Path $assetsDir | Out-Null
 

@@ -100,6 +100,7 @@ pub(super) fn write_clipboard_payload(
     }
 }
 
+#[cfg(any(target_os = "windows", test))]
 pub(super) fn card_to_dib_bytes(card: &QuoteCardImage) -> Vec<u8> {
     let w = card.width;
     let h = card.height;

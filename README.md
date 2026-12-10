@@ -20,8 +20,8 @@ Built in **Rust (Edition 2024)** with **GPUI**, Yomu delivers an instant-startup
 ## Features
 
 - **Comics & Manga**: `.cbz` / `.zip`, `.cbr` / `.rar`, `.cb7` / `.7z`, `.cbt` / `.tar`, image folders, and `.pdf`
-- **Books**: `.epub`, `.txt`, and `.md`
-- **Library Management**: Folder-based category scanning, cached cover thumbnails, natural sorting, and persistent reading progress
+- **Books**: `.epub`, `.mobi`, `.txt`, and `.md`, with theme-aware highlighting for links and URLs
+- **Library Management**: Multi-folder selection, incremental folder-based category scanning with a collapsible folder tree, cached cover thumbnails, natural sorting, and persistent reading progress
 - **Native UI**: GPU-accelerated rendering via `gpui`, embedded fonts (`Inter`, `JetBrains Mono`) and SVG icons, dark/light themes, keyboard shortcuts, and localization (`en`, `pt`)
 
 ## Architecture

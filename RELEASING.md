@@ -33,7 +33,7 @@ The project adheres to [Semantic Versioning (SemVer 2.0.0)](https://semver.org/)
 - **Prohibited**: Irregular or shorthand forms such as `v.01`, `v0.1`, `release-0.1`, or `0.1.0`.
 
 > [!IMPORTANT]
-> GitHub Actions workflows and Inno Setup installer scripts rely on the exact tag format `vX.Y.Z` to construct file names (`desk-rust-v0.1.0-windows-x86_64.zip`, `desk-rust-v0.1.0-windows-x86_64-setup.exe`). Using irregular tag names will break package generation or create inconsistent download URLs.
+> GitHub Actions workflows and Inno Setup installer scripts rely on the exact tag format `vX.Y.Z` to construct file names (`yomu-v0.1.0-windows-x86_64.zip`, `yomu-v0.1.0-windows-x86_64-setup.exe`). Using irregular tag names will break package generation or create inconsistent download URLs.
 
 ---
 
@@ -89,13 +89,13 @@ Before tagging, verify that build scripts produce valid artifacts:
 ```powershell
 powershell -ExecutionPolicy Bypass -File ./scripts/package.ps1
 ```
-*Output:* `dist/desk-rust-vX.Y.Z-windows-x86_64.zip` and `.sha256`.
+*Output:* `dist/yomu-vX.Y.Z-windows-x86_64.zip` and `.sha256`.
 
 ### 6.2 Windows Installer (.exe)
 ```powershell
 powershell -ExecutionPolicy Bypass -File ./scripts/build-installer.ps1
 ```
-*Output:* `dist/desk-rust-vX.Y.Z-windows-x86_64-setup.exe` and `.sha256`.
+*Output:* `dist/yomu-vX.Y.Z-windows-x86_64-setup.exe` and `.sha256`.
 
 ### 6.3 Manual Smoke Test Checklist
 - [ ] Application launches cleanly from the unpacked portable directory.
@@ -111,7 +111,7 @@ Once `main` is updated and verified:
 
 ### 7.1 Create Annotated Git Tag
 ```bash
-git tag -a v0.1.0 -m "Desk Rust v0.1.0 — Initial Release"
+git tag -a v0.1.0 -m "Yomu v0.1.0 — Initial Release"
 ```
 
 ### 7.2 Push Tag to GitHub
@@ -131,8 +131,8 @@ Pushing the tag triggers `.github/workflows/release.yml`:
 4. **macOS Matrix (`release-macos`)**: Builds release binaries and packages `.tar.gz` for macOS.
 5. **Release Verification**:
    Verify all 8 release assets on GitHub Releases:
-   - `desk-rust-vX.Y.Z-windows-x86_64-setup.exe` + `.sha256`
-   - `desk-rust-vX.Y.Z-windows-x86_64.zip` + `.sha256`
-   - `desk-rust-vX.Y.Z-linux-x86_64.tar.gz` + `.sha256`
-   - `desk-rust-vX.Y.Z-macos-<arch>.tar.gz` + `.sha256`
+   - `yomu-vX.Y.Z-windows-x86_64-setup.exe` + `.sha256`
+   - `yomu-vX.Y.Z-windows-x86_64.zip` + `.sha256`
+   - `yomu-vX.Y.Z-linux-x86_64.tar.gz` + `.sha256`
+   - `yomu-vX.Y.Z-macos-<arch>.tar.gz` + `.sha256`
 6. **Publish**: Edit the GitHub Release notes to paste the relevant entry from `CHANGELOG.md` and publish.
