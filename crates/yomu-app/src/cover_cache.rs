@@ -127,7 +127,7 @@ impl CoverCache {
                 }
                 Err(_) => (None, None),
             },
-            MediaFormat::Epub => {
+            MediaFormat::Epub | MediaFormat::Mobi => {
                 let img = if need_cover {
                     TextBookReader::open(item_path)
                         .ok()
