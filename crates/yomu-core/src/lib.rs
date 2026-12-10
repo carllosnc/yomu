@@ -24,8 +24,8 @@ pub use quote_card::{
     QuoteCardImage, QuoteCardInput, QuoteCardStyle, QuoteLocation, render_quote_card,
 };
 pub use reader::{
-    BookMetadata, Chapter, ImageArchiveReader, PageLayout, PdfGlyphBox, PdfLink, PdfLinkTarget,
-    PdfReader, PdfTextPage, ReadingDirection, RenderedPage, TextBlock, TextBookReader, TocEntry,
-    ZoomMode,
+    BookMetadata, Chapter, ImageArchiveReader, InlineStyleKind, PageLayout, PdfGlyphBox, PdfLink,
+    PdfLinkTarget, PdfReader, PdfTextPage, ReadingDirection, RenderedPage, TextBlock,
+    TextBookReader, TextSpan, TocEntry, ZoomMode,
 };
 pub use state::{AppInfo, AppState, Language, ThemeMode};
