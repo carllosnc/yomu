@@ -1,11 +1,11 @@
-; Inno Setup Script for Desk Rust
-#define MyAppName "Desk Rust"
-#define MyAppPublisher "Desk Rust Contributors"
-#define MyAppURL "https://github.com/carllosnc/desk_rust"
-#define MyAppExeName "desk_rust.exe"
+; Inno Setup Script for Yomu
+#define MyAppName "Yomu"
+#define MyAppPublisher "Yomu Contributors"
+#define MyAppURL "https://github.com/carllosnc/yomu"
+#define MyAppExeName "yomu.exe"
 
 #ifndef MyAppVersion
-  #define MyAppVersion "0.1.0"
+  #define MyAppVersion "1.0.0"
 #endif
 
 [Setup]
@@ -21,8 +21,10 @@ DefaultGroupName={#MyAppName}
 DisableProgramGroupPage=yes
 LicenseFile=..\LICENSE
 OutputDir=..\dist
-OutputBaseFilename=desk-rust-v{#MyAppVersion}-windows-x86_64-setup
+OutputBaseFilename=yomu-v{#MyAppVersion}-windows-x86_64-setup
 SetupIconFile=..\assets\icon.ico
+WizardImageFile=..\assets\installer-banner.bmp
+WizardImageStretch=yes
 Compression=lzma2/ultra64
 SolidCompression=yes
 WizardStyle=modern
@@ -51,7 +53,7 @@ Name: "{group}\{cm:UninstallProgram,{#MyAppName}}"; Filename: "{uninstallexe}"
 Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; IconFilename: "{app}\icon.ico"; Tasks: desktopicon
 
 [Registry]
-; Register Desk Rust in App Paths for global execution
+; Register Yomu in App Paths for global execution
 Root: HKA; Subkey: "Software\Microsoft\Windows\CurrentVersion\App Paths\{#MyAppExeName}"; ValueType: string; ValueName: ""; ValueData: "{app}\{#MyAppExeName}"; Flags: uninsdeletekey
 Root: HKA; Subkey: "Software\Microsoft\Windows\CurrentVersion\App Paths\{#MyAppExeName}"; ValueType: string; ValueName: "Path"; ValueData: "{app}"; Flags: uninsdeletekey
 
