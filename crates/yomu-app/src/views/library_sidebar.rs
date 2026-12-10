@@ -5,7 +5,7 @@ use std::path::Path;
 use gpui::{
     AnyElement, Context, ElementId, FontWeight, InteractiveElement, IntoElement, MouseButton,
     MouseDownEvent, ParentElement, Pixels, SharedString, Size, StatefulInteractiveElement, Styled,
-    Window, div, prelude::FluentBuilder, px, rgb,
+    Window, div, prelude::FluentBuilder, px, rgb, rgba,
 };
 use yomu_core::CategoryNode;
 
@@ -19,6 +19,10 @@ use crate::theme::{self, ButtonState, ButtonTokens};
 use crate::views::library::{
     FolderContextMenu, LibraryFilter, LibraryView, ReloadAllEvent, RemoveRootEvent,
 };
+
+/// Fixed width of the library sidebar in pixels.
+pub(super) const SIDEBAR_WIDTH_PX: f32 = 304.0;
+const TREE_INDENT_STEP_PX: f32 = 18.0;
 
 impl LibraryView {
     /// Cycles the active sidebar folder filter (`All` and visible categories) by `step`.
@@ -58,7 +62,7 @@ impl LibraryView {
         }
 
         div()
-            .w(px(256.0))
+            .w(px(SIDEBAR_WIDTH_PX))
             .h_full()
             .flex_shrink_0()
             .bg(theme::surface_low())
@@ -139,7 +143,7 @@ impl LibraryView {
                     .overflow_y_scroll()
                     .flex()
                     .flex_col()
-                    .gap_1()
+                    .gap_0()
                     .children(sidebar_categories),
             )
             .into_any_element()
@@ -160,7 +164,6 @@ impl LibraryView {
         let path_for_toggle = node.path.clone();
         let root_for_menu = root_path.to_path_buf();
         let name: SharedString = node.name.clone().into();
-        let indent = px((depth as f32) * 14.0 + 12.0);
         let item_count = count_node_items(node);
 
         let tokens = ButtonTokens::for_state(ButtonState::Selected);
@@ -170,16 +173,28 @@ impl LibraryView {
             theme::text_secondary()
         };
 
-        let leading = if has_children {
+        let chevron_slot = if has_children {
             let icon_name = if is_expanded {
                 ICON_CHEVRON_DOWN
             } else {
                 ICON_CHEVRON_RIGHT
             };
-            let chevron = div()
+            let chevron_color = if is_expanded {
+                theme::text_primary()
+            } else {
+                theme::text_muted()
+            };
+            div()
                 .id(SharedString::from(format!("chev-{}", node.path.display())))
+                .w(px(16.0))
+                .h(px(16.0))
+                .flex_shrink_0()
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(px(4.0))
                 .cursor_pointer()
-                .p_0p5()
+                .hover(|st| st.bg(rgba(0xffffff14)))
                 .on_click(cx.listener(move |this, _, _, cx| {
                     cx.stop_propagation();
                     if this.expanded.contains(&path_for_toggle) {
@@ -189,51 +204,65 @@ impl LibraryView {
                     }
                     cx.notify();
                 }))
-                .child(icon(icon_name, 13.0, theme::text_muted()));
-
-            div()
-                .flex()
-                .items_center()
-                .gap_1()
-                .child(chevron)
-                .child(icon(ICON_FOLDER, 14.0, icon_color))
+                .child(icon(icon_name, 13.0, chevron_color))
                 .into_any_element()
         } else {
             div()
-                .flex()
-                .items_center()
-                .child(icon(ICON_FOLDER, 14.0, icon_color))
+                .w(px(16.0))
+                .h(px(16.0))
+                .flex_shrink_0()
                 .into_any_element()
         };
 
-        rows.push(
-            sidebar_row(
-                SharedString::from(format!("cat-{}", node.path.display())),
-                is_selected,
-                indent,
-                leading,
-                name,
-                item_count,
-                cx.listener(move |this, _, _, cx| {
-                    this.set_filter(LibraryFilter::Category(path_for_select.clone()));
-                    this.selected_index = None;
-                    cx.notify();
-                }),
-            )
-            .on_mouse_down(
-                MouseButton::Right,
-                cx.listener(move |this, ev: &MouseDownEvent, _, cx| {
-                    cx.stop_propagation();
-                    this.folder_context_menu = Some(FolderContextMenu {
-                        position: ev.position,
-                        root_path: root_for_menu.clone(),
-                        is_root: depth == 0,
-                    });
-                    cx.notify();
-                }),
-            )
-            .into_any_element(),
+        let leading = div()
+            .flex()
+            .items_center()
+            .gap_1()
+            .flex_shrink_0()
+            .child(chevron_slot)
+            .child(icon(ICON_FOLDER, 14.0, icon_color))
+            .into_any_element();
+
+        let row_pill = sidebar_row(
+            SharedString::from(format!("cat-{}", node.path.display())),
+            is_selected,
+            px(6.0),
+            leading,
+            name,
+            item_count,
+            cx.listener(move |this, _, _, cx| {
+                this.set_filter(LibraryFilter::Category(path_for_select.clone()));
+                this.selected_index = None;
+                cx.notify();
+            }),
+        )
+        .on_mouse_down(
+            MouseButton::Right,
+            cx.listener(move |this, ev: &MouseDownEvent, _, cx| {
+                cx.stop_propagation();
+                this.folder_context_menu = Some(FolderContextMenu {
+                    position: ev.position,
+                    root_path: root_for_menu.clone(),
+                    is_root: depth == 0,
+                });
+                cx.notify();
+            }),
         );
+
+        let mut row_container = div().w_full().min_w_0().flex();
+        for _ in 0..depth {
+            row_container = row_container.child(
+                div()
+                    .w(px(TREE_INDENT_STEP_PX))
+                    .h_full()
+                    .flex_shrink_0()
+                    .pl(px(13.0))
+                    .child(div().w(px(1.0)).h_full().bg(rgba(0xffffff16))),
+            );
+        }
+        row_container = row_container.child(div().flex_1().min_w_0().py(px(1.5)).child(row_pill));
+
+        rows.push(row_container.into_any_element());
 
         if is_expanded {
             for sub in &node.subcategories {
@@ -329,6 +358,7 @@ where
     let label_str: SharedString = label.into();
 
     let badge = div()
+        .flex_shrink_0()
         .px_2()
         .py_0p5()
         .rounded(px(9999.0))
