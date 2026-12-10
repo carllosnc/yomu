@@ -8,7 +8,7 @@ use gpui::{
     PathPromptOptions, Pixels, Point, Render, ScrollHandle, SharedString,
     StatefulInteractiveElement, Styled, Task, Window, div, px,
 };
-use yomu_core::{LibraryItem, LibraryScanner, LibraryTree, MediaFormat};
+use yomu_core::{LibraryItem, LibraryTree, MediaFormat};
 use yomu_shared::{ProgressMap, Strings, item_key};
 
 use crate::assets::{ICON_BOOK, ICON_PLUS, icon};
@@ -17,6 +17,7 @@ use crate::components::{
 };
 use crate::cover_cache::CoverCache;
 use crate::theme;
+use crate::views::library_sidebar::SIDEBAR_WIDTH_PX;
 use crate::views::reader_anims::ScrollAnim;
 use crate::views::{collect_node_items, find_category};
 
@@ -29,11 +30,11 @@ pub struct OpenItemEvent {
     pub root: Option<PathBuf>,
 }
 
-/// Emitted when the user picks a new library root folder.
+/// Emitted when the user picks one or more new library root folders.
 #[derive(Debug, Clone)]
-pub struct AddRootEvent {
-    /// Selected root directory path.
-    pub root: PathBuf,
+pub struct AddRootsEvent {
+    /// Selected root directory paths.
+    pub roots: Vec<PathBuf>,
 }
 
 /// Emitted when the user removes a configured library root folder.
@@ -85,7 +86,7 @@ pub struct LibraryView {
 }
 
 impl EventEmitter<OpenItemEvent> for LibraryView {}
-impl EventEmitter<AddRootEvent> for LibraryView {}
+impl EventEmitter<AddRootsEvent> for LibraryView {}
 impl EventEmitter<RemoveRootEvent> for LibraryView {}
 impl EventEmitter<ReloadAllEvent> for LibraryView {}
 
@@ -136,32 +137,6 @@ impl LibraryView {
     pub fn set_progress(&mut self, progress: ProgressMap, cx: &mut Context<Self>) {
         self.progress = progress;
         cx.notify();
-    }
-
-    /// Scans all configured library roots on a background thread.
-    pub fn scan_libraries(&mut self, roots: Vec<PathBuf>, cx: &mut Context<Self>) {
-        self.scanning = true;
-        cx.notify();
-
-        let executor = cx.background_executor().clone();
-        cx.spawn(async move |this, cx| {
-            let result = executor
-                .spawn(async move { LibraryScanner::scan(&roots) })
-                .await;
-            let _ = this.update(cx, |view, cx| {
-                view.scanning = false;
-                if let Ok(tree) = result {
-                    for root in &tree.roots {
-                        view.expanded.insert(root.path.clone());
-                    }
-                    view.tree = tree;
-                    view.invalidate_visible();
-                    view.schedule_missing_covers(cx);
-                }
-                cx.notify();
-            });
-        })
-        .detach();
     }
 
     pub(super) fn schedule_missing_covers(&mut self, cx: &mut Context<Self>) {
@@ -250,15 +225,15 @@ impl LibraryView {
         let rx = cx.prompt_for_paths(PathPromptOptions {
             files: false,
             directories: true,
-            multiple: false,
+            multiple: true,
             prompt: Some(self.strings.add_folder.into()),
         });
         cx.spawn(async move |this, cx| {
             if let Ok(Ok(Some(paths))) = rx.await
-                && let Some(dir) = paths.into_iter().next()
+                && !paths.is_empty()
             {
                 let _ = this.update(cx, |_, cx| {
-                    cx.emit(AddRootEvent { root: dir });
+                    cx.emit(AddRootsEvent { roots: paths });
                 });
             }
         })
@@ -373,7 +348,27 @@ impl Render for LibraryView {
         let _ = self.ensure_visible_items();
         let sidebar = self.render_sidebar(cx);
 
-        let main_area = if self.tree.roots.is_empty() && !self.scanning {
+        let main_area = if self.tree.roots.is_empty() && self.scanning {
+            div()
+                .flex_1()
+                .h_full()
+                .flex()
+                .flex_col()
+                .items_center()
+                .justify_center()
+                .gap_3()
+                .p_8()
+                .child(icon(ICON_BOOK, 44.0, theme::text_muted()))
+                .child(
+                    div()
+                        .text_center()
+                        .text_base()
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(theme::text_secondary())
+                        .child(s.scanning_library),
+                )
+                .into_any_element()
+        } else if self.tree.roots.is_empty() {
             div()
                 .flex_1()
                 .h_full()
@@ -409,7 +404,8 @@ impl Render for LibraryView {
                 ))
                 .into_any_element()
         } else {
-            let grid_avail_w = (f32::from(window.viewport_size().width) - 256.0 - 40.0).max(200.0);
+            let grid_avail_w =
+                (f32::from(window.viewport_size().width) - SIDEBAR_WIDTH_PX - 40.0).max(200.0);
             let (cols, card_w, cover_h) = responsive_grid_metrics(grid_avail_w);
             self.last_grid_cols = cols;
             self.last_grid_cover_h = cover_h;
