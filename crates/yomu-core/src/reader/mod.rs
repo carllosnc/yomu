@@ -2,12 +2,14 @@
 
 use serde::{Deserialize, Serialize};
 
+mod epub_blocks;
 mod epub_parse;
 mod epub_sanitize;
 #[cfg(test)]
 mod epub_tests;
 mod epub_toc;
 pub mod image_archive;
+mod mobi_parse;
 pub mod pdf;
 pub mod pdf_links;
 pub mod pdf_text;
@@ -17,7 +19,9 @@ pub use image_archive::ImageArchiveReader;
 pub use pdf::{PdfReader, RenderedPage};
 pub use pdf_links::{PdfLink, PdfLinkTarget};
 pub use pdf_text::{PdfGlyphBox, PdfTextPage};
-pub use text_book::{BookMetadata, Chapter, TextBlock, TextBookReader, TocEntry};
+pub use text_book::{
+    BookMetadata, Chapter, InlineStyleKind, TextBlock, TextBookReader, TextSpan, TocEntry,
+};
 
 /// Reading direction for page-based media.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
