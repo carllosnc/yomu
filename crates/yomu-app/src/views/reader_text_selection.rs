@@ -7,14 +7,17 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::{
-    AnyElement, App, Bounds, Element, ElementId, FontWeight, GlobalElementId, HighlightStyle,
+    AnyElement, App, Bounds, Element, ElementId, FontWeight, GlobalElementId, Hsla,
     InspectorElementId, IntoElement, LayoutId, ParentElement, Pixels, Point, RenderImage,
-    SharedString, Styled, StyledText, TextLayout, Window, div, px, rgba,
+    SharedString, Styled, StyledText, TextLayout, Window, div, px,
 };
-use yomu_core::TextBlock;
+use yomu_core::{TextBlock, TextSpan};
 
 use crate::theme::{self, ReaderColors};
 use crate::views::reader_text_images::render_image_block;
+use crate::views::reader_text_styling::{
+    find_italic_quote_ranges, find_url_ranges, merge_styled_highlights,
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 struct TextPosition {
@@ -56,8 +59,10 @@ impl TextSelectionState {
             .map(|block| match block {
                 TextBlock::Heading { text, .. }
                 | TextBlock::Paragraph(text)
-                | TextBlock::Quote(text) => Some(text.clone()),
-                TextBlock::ImageRef { .. } => None,
+                | TextBlock::RichParagraph { text, .. }
+                | TextBlock::Quote(text)
+                | TextBlock::ListItem { text, .. } => Some(text.clone()),
+                TextBlock::Separator | TextBlock::ImageRef { .. } => None,
             })
             .collect();
     }
@@ -217,7 +222,7 @@ impl TextSelectionState {
                     .text_color(colors.text)
                     .mt(px(mt))
                     .mb(px(mb))
-                    .child(self.selectable_text_element(idx, text))
+                    .child(self.selectable_text_element(idx, text, colors.link))
                     .into_any_element()
             }
             TextBlock::Paragraph(text) => div()
@@ -225,7 +230,14 @@ impl TextSelectionState {
                 .line_height(px(font_size * line_height))
                 .text_color(colors.text)
                 .mb_4()
-                .child(self.selectable_text_element(idx, text))
+                .child(self.selectable_text_element(idx, text, colors.link))
+                .into_any_element(),
+            TextBlock::RichParagraph { text, spans } => div()
+                .text_size(px(font_size))
+                .line_height(px(font_size * line_height))
+                .text_color(colors.text)
+                .mb_4()
+                .child(self.selectable_rich_text_element(idx, text, spans, colors.link))
                 .into_any_element(),
             TextBlock::Quote(text) => div()
                 .my_4()
@@ -238,8 +250,38 @@ impl TextSelectionState {
                 .rounded_r(theme::radius_md())
                 .text_size(px(font_size * 0.96))
                 .line_height(px(font_size * line_height))
+                .italic()
                 .text_color(colors.muted)
-                .child(self.selectable_text_element(idx, text))
+                .child(self.selectable_text_element(idx, text, colors.link))
+                .into_any_element(),
+            TextBlock::ListItem { marker, text } => div()
+                .flex()
+                .flex_row()
+                .items_start()
+                .gap_2()
+                .pl_5()
+                .mb_2()
+                .text_size(px(font_size))
+                .line_height(px(font_size * line_height))
+                .text_color(colors.text)
+                .child(
+                    div()
+                        .w(px(22.0))
+                        .flex_shrink_0()
+                        .text_color(colors.muted)
+                        .child(marker.clone()),
+                )
+                .child(div().flex_1().min_w_0().child(self.selectable_text_element(
+                    idx,
+                    text,
+                    colors.link,
+                )))
+                .into_any_element(),
+            TextBlock::Separator => div()
+                .my_5()
+                .flex()
+                .justify_center()
+                .child(div().w(px(96.0)).h(px(1.0)).bg(colors.quote_border))
                 .into_any_element(),
             TextBlock::ImageRef { alt, href } => render_image_block(
                 href,
@@ -252,16 +294,35 @@ impl TextSelectionState {
         }
     }
 
-    fn selectable_text_element(&self, block_idx: usize, text: &str) -> SelectableTextElement {
+    fn selectable_text_element(
+        &self,
+        block_idx: usize,
+        text: &str,
+        link_color: Hsla,
+    ) -> SelectableTextElement {
+        self.selectable_rich_text_element(block_idx, text, &[], link_color)
+    }
+
+    fn selectable_rich_text_element(
+        &self,
+        block_idx: usize,
+        text: &str,
+        html_spans: &[TextSpan],
+        link_color: Hsla,
+    ) -> SelectableTextElement {
         let mut styled = StyledText::new(SharedString::from(text.to_string()));
-        if let Some(range) = self.block_highlight_range(block_idx) {
-            styled = styled.with_highlights([(
-                range,
-                HighlightStyle {
-                    background_color: Some(rgba(0x3b82f648).into()),
-                    ..Default::default()
-                },
-            )]);
+        let italic_ranges = find_italic_quote_ranges(text);
+        let url_ranges = find_url_ranges(text);
+        let sel_range = self.block_highlight_range(block_idx);
+        let highlights = merge_styled_highlights(
+            html_spans,
+            &italic_ranges,
+            &url_ranges,
+            sel_range,
+            link_color,
+        );
+        if !highlights.is_empty() {
+            styled = styled.with_highlights(highlights);
         }
         SelectableTextElement {
             styled,
