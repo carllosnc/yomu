@@ -73,6 +73,8 @@ pub struct Strings {
     pub reload_folder: &'static str,
     /// Context menu label to remove a library folder.
     pub remove_folder: &'static str,
+    /// Status message shown while scanning library folders.
+    pub scanning_library: &'static str,
 }
 
 impl Strings {
@@ -115,6 +117,7 @@ impl Strings {
                 folders_label: "FOLDERS",
                 reload_folder: "Reload Folder",
                 remove_folder: "Remove Folder",
+                scanning_library: "Scanning folders...",
             },
             Language::Pt => Self {
                 app_title: "Yomu",
@@ -152,6 +155,7 @@ impl Strings {
                 folders_label: "PASTAS",
                 reload_folder: "Recarregar Pasta",
                 remove_folder: "Remover Pasta",
+                scanning_library: "Escaneando pastas...",
             },
         }
     }
@@ -202,6 +206,8 @@ mod tests {
         assert!(!pt.reload_folder.is_empty());
         assert!(!en.remove_folder.is_empty());
         assert!(!pt.remove_folder.is_empty());
+        assert!(!en.scanning_library.is_empty());
+        assert!(!pt.scanning_library.is_empty());
 
         assert_ne!(en.generate_quote_image, pt.generate_quote_image);
     }
