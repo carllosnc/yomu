@@ -59,7 +59,7 @@ fn estimate_block_height(
             let lines = estimate_wrapped_lines(text, size, content_w);
             mt + mb + (lines as f32) * (size * lh)
         }
-        TextBlock::Paragraph(text) => {
+        TextBlock::Paragraph(text) | TextBlock::RichParagraph { text, .. } => {
             let lines = estimate_wrapped_lines(text, font_size, content_w);
             16.0 + (lines as f32) * (font_size * line_height)
         }
@@ -68,6 +68,12 @@ fn estimate_block_height(
             let lines = estimate_wrapped_lines(text, font_size * 0.96, quote_w);
             32.0 + 24.0 + (lines as f32) * (font_size * line_height)
         }
+        TextBlock::ListItem { text, .. } => {
+            let item_w = (content_w - 50.0).max(120.0);
+            let lines = estimate_wrapped_lines(text, font_size, item_w);
+            8.0 + (lines as f32) * (font_size * line_height)
+        }
+        TextBlock::Separator => 41.0,
         TextBlock::ImageRef { href, .. } => {
             let max_img_h = (content_h - 40.0).max(120.0);
             if let Some(img) = images.get(href) {
