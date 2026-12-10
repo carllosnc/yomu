@@ -5,7 +5,7 @@ use std::time::Instant;
 use gpui::{
     Context, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, Window, px,
 };
-use yomu_core::{PageLayout, ZoomMode};
+use yomu_core::{PageLayout, ReadingDirection, ZoomMode};
 
 use crate::views::page_source::compute_draw_size_for_dims;
 use crate::views::reader_anims::{ScrollAnim, ZoomAnim};
@@ -122,13 +122,31 @@ impl ImageReaderView {
 
     pub(super) fn on_pan_end(&mut self, ev: &MouseUpEvent, _: &mut Window, cx: &mut Context<Self>) {
         if let Some(drag) = self.pan_drag.take() {
-            let is_ctrl_click = drag.button == MouseButton::Left
-                && (ev.modifiers.control || ev.modifiers.platform)
+            let is_click = drag.button == MouseButton::Left
                 && f32::from(ev.position.x - drag.start_pos.x).abs() <= 4.0
                 && f32::from(ev.position.y - drag.start_pos.y).abs() <= 4.0;
-            if is_ctrl_click {
+            if is_click && (ev.modifiers.control || ev.modifiers.platform) {
                 self.zoom_to_click(ev.position, cx);
                 return;
+            }
+            if is_click
+                && !self.is_pdf
+                && self.layout != PageLayout::ContinuousScroll
+                && self.quote_overlay.modal.is_none()
+            {
+                let vp_w = self.viewport_size.get().0;
+                let rel_x = f32::from(ev.position.x) - self.viewport_origin.get().0;
+                match page_turn_for_click(rel_x, vp_w, self.direction) {
+                    Some(-1) => {
+                        self.prev_page(cx);
+                        return;
+                    }
+                    Some(1) => {
+                        self.next_page(cx);
+                        return;
+                    }
+                    _ => {}
+                }
             }
             cx.notify();
         }
@@ -231,5 +249,60 @@ impl ImageReaderView {
         } else {
             (0.0, 0.0)
         }
+    }
+}
+
+fn page_turn_for_click(rel_x: f32, viewport_w: f32, direction: ReadingDirection) -> Option<isize> {
+    if viewport_w <= 0.0 || rel_x < 0.0 || rel_x > viewport_w {
+        return None;
+    }
+    let left_zone = rel_x < viewport_w / 3.0;
+    let right_zone = rel_x > viewport_w * 2.0 / 3.0;
+    match (direction, left_zone, right_zone) {
+        (ReadingDirection::Rtl, true, false) => Some(1),
+        (ReadingDirection::Rtl, false, true) => Some(-1),
+        (_, true, false) => Some(-1),
+        (_, false, true) => Some(1),
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn click_zones_respect_ltr_and_rtl_directions() {
+        assert_eq!(
+            page_turn_for_click(100.0, 900.0, ReadingDirection::Ltr),
+            Some(-1)
+        );
+        assert_eq!(
+            page_turn_for_click(450.0, 900.0, ReadingDirection::Ltr),
+            None
+        );
+        assert_eq!(
+            page_turn_for_click(800.0, 900.0, ReadingDirection::Ltr),
+            Some(1)
+        );
+
+        assert_eq!(
+            page_turn_for_click(100.0, 900.0, ReadingDirection::Rtl),
+            Some(1)
+        );
+        assert_eq!(
+            page_turn_for_click(450.0, 900.0, ReadingDirection::Rtl),
+            None
+        );
+        assert_eq!(
+            page_turn_for_click(800.0, 900.0, ReadingDirection::Rtl),
+            Some(-1)
+        );
+
+        assert_eq!(
+            page_turn_for_click(-10.0, 900.0, ReadingDirection::Ltr),
+            None
+        );
+        assert_eq!(page_turn_for_click(100.0, 0.0, ReadingDirection::Ltr), None);
     }
 }
