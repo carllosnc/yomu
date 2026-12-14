@@ -17,6 +17,10 @@
 
 Built in **Rust (Edition 2024)** with **GPUI**, Yomu delivers an instant-startup, zero-webview native reading experience across Windows, Linux, and macOS.
 
+<p align="center">
+  <img src="assets/screenshot.png" alt="Yomu comic reader screenshot" width="100%" />
+</p>
+
 ## Features
 
 - **Comics & Manga**: `.cbz` / `.zip`, `.cbr` / `.rar`, `.cb7` / `.7z`, `.cbt` / `.tar`, image folders, and `.pdf`

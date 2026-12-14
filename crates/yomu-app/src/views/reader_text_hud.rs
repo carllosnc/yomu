@@ -79,7 +79,15 @@ impl TextReaderView {
                     .child(hud_back_btn(
                         "text-reader-back",
                         self.strings.back_to_library,
-                        cx.listener(|_, _, _, cx| cx.emit(ReaderBackEvent)),
+                        cx.listener(|this, _, window, cx| {
+                            for (_, img) in this.chapter_images.drain() {
+                                let _ = window.drop_image(img);
+                            }
+                            for img in this.pending_drops.drain(..) {
+                                let _ = window.drop_image(img);
+                            }
+                            cx.emit(ReaderBackEvent);
+                        }),
                     ))
                     .child(hud_divider())
                     .child(

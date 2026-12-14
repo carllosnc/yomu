@@ -46,6 +46,7 @@ pub struct TextReaderView {
     pub(super) chapter_count: usize,
     pub(super) chapter: Option<Chapter>,
     pub(super) chapter_images: HashMap<String, Arc<RenderImage>>,
+    pub(super) pending_drops: Vec<Arc<RenderImage>>,
     pub(super) show_toc: bool,
     pub(super) toc_scroll_handle: ScrollHandle,
     pub(super) last_scrolled_toc_idx: Option<usize>,
@@ -100,6 +101,7 @@ impl TextReaderView {
             chapter_count: 0,
             chapter: None,
             chapter_images: HashMap::new(),
+            pending_drops: Vec::new(),
             show_toc: false,
             toc_scroll_handle: ScrollHandle::new(),
             last_scrolled_toc_idx: None,
@@ -282,7 +284,9 @@ impl TextReaderView {
         self.page_index = 0;
         self.page_count = 1;
         self.error = None;
-        self.chapter_images.clear();
+        for (_, img) in self.chapter_images.drain() {
+            self.pending_drops.push(img);
+        }
         self.selection.clear();
         self.quote_overlay.context_menu_pos = None;
         let executor = cx.background_executor().clone();
@@ -346,6 +350,9 @@ impl TextReaderView {
 
 impl Render for TextReaderView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        for img in self.pending_drops.drain(..) {
+            let _ = window.drop_image(img);
+        }
         let colors = ReaderColors::for_theme(self.reader_theme);
         let content = if let Some(err) = &self.error {
             div()
