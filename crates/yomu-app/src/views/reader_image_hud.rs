@@ -61,9 +61,13 @@ impl ImageReaderView {
             ReaderTheme::Dark => ReaderTheme::Sepia,
             ReaderTheme::Sepia => ReaderTheme::Light,
         };
-        self.pages_cache.clear();
+        for (_, img) in self.pages_cache.drain() {
+            self.pending_drops.push(img);
+        }
         self.in_flight.clear();
-        self.sidebar_thumbs.clear();
+        for (_, img) in self.sidebar_thumbs.drain() {
+            self.pending_drops.push(img);
+        }
         self.thumb_in_flight.clear();
         cx.emit(PdfThemeEvent(self.pdf_theme));
         self.prefetch_around_current(cx);
@@ -135,7 +139,18 @@ impl ImageReaderView {
                     .child(hud_back_btn(
                         "reader-back",
                         self.strings.back_to_library,
-                        cx.listener(|_, _, _, cx| cx.emit(ReaderBackEvent)),
+                        cx.listener(|this, _, window, cx| {
+                            for (_, img) in this.pages_cache.drain() {
+                                let _ = window.drop_image(img);
+                            }
+                            for (_, img) in this.sidebar_thumbs.drain() {
+                                let _ = window.drop_image(img);
+                            }
+                            for img in this.pending_drops.drain(..) {
+                                let _ = window.drop_image(img);
+                            }
+                            cx.emit(ReaderBackEvent);
+                        }),
                     ))
                     .child(hud_divider())
                     .child(hud_toggle_pill_btn(

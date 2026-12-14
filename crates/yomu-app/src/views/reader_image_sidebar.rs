@@ -96,8 +96,9 @@ impl ImageReaderView {
                             .keys()
                             .copied()
                             .max_by_key(|k| k.abs_diff(anchor))
+                        && let Some(old) = view.sidebar_thumbs.remove(&farthest)
                     {
-                        view.sidebar_thumbs.remove(&farthest);
+                        view.pending_drops.push(old);
                     }
                     view.sidebar_thumbs.insert(index, thumb);
                     cx.notify();

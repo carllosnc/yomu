@@ -69,6 +69,7 @@ pub struct ImageReaderView {
     pub(super) in_flight: HashSet<usize>,
     pub(super) sidebar_thumbs: HashMap<usize, Arc<RenderImage>>,
     pub(super) thumb_in_flight: HashSet<usize>,
+    pub(super) pending_drops: Vec<Arc<RenderImage>>,
     pub(super) pdf_selection: PdfSelectionState,
     pub(super) quote_overlay: QuoteOverlayState,
     error: Option<String>,
@@ -130,6 +131,7 @@ impl ImageReaderView {
             in_flight: HashSet::new(),
             sidebar_thumbs: HashMap::new(),
             thumb_in_flight: HashSet::new(),
+            pending_drops: Vec::new(),
             pdf_selection: PdfSelectionState::default(),
             quote_overlay: QuoteOverlayState::new(cx),
             error: None,
@@ -300,8 +302,9 @@ impl ImageReaderView {
                             .keys()
                             .copied()
                             .max_by_key(|k| k.abs_diff(current))
+                        && let Some(old) = view.pages_cache.remove(&farthest)
                     {
-                        view.pages_cache.remove(&farthest);
+                        view.pending_drops.push(old);
                     }
                     view.pages_cache.insert(index, render_img);
                     cx.notify();
@@ -344,6 +347,9 @@ impl ImageReaderView {
 
 impl Render for ImageReaderView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        for img in self.pending_drops.drain(..) {
+            let _ = window.drop_image(img);
+        }
         let hud = self.render_hud(cx);
 
         let vp = self.viewport_size.get();
