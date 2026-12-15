@@ -21,10 +21,10 @@ use crate::views::page_source::{
     PageSource, build_image_progress, compute_page_draw_size, loading_page_placeholder,
 };
 use crate::views::pdf_overlay::PdfSelectionState;
-use crate::views::reader_anims::{ReaderAnims, SlideAnim};
+use crate::views::reader_anims::ReaderAnims;
 use crate::views::{QuoteOverlayState, render_quote_overlays};
 
-const MAX_CACHED_PAGES: usize = 15;
+const MAX_CACHED_PAGES: usize = 6;
 
 /// Emitted when reading progress or per-item layout changes.
 #[derive(Debug, Clone)]
@@ -173,21 +173,23 @@ impl ImageReaderView {
         view
     }
 
-    /// Advances forward one page.
+    /// Advances forward one page (or two pages in double-page layout).
     pub fn next_page(&mut self, cx: &mut Context<Self>) {
         if self.total_pages == 0 {
             return;
         }
-        let next = (self.current_page + 1).min(self.total_pages - 1);
+        let step = page_step(self.layout);
+        let next = (self.current_page + step).min(self.total_pages - 1);
         self.jump_to_page(next, cx);
     }
 
-    /// Moves backward one page.
+    /// Moves backward one page (or two pages in double-page layout).
     pub fn prev_page(&mut self, cx: &mut Context<Self>) {
         if self.total_pages == 0 {
             return;
         }
-        let prev = self.current_page.saturating_sub(1);
+        let step = page_step(self.layout);
+        let prev = self.current_page.saturating_sub(step);
         self.jump_to_page(prev, cx);
     }
 
@@ -198,11 +200,6 @@ impl ImageReaderView {
         }
         let target = target.min(self.total_pages - 1);
         if target != self.current_page {
-            let dir = if target > self.current_page {
-                1.0
-            } else {
-                -1.0
-            };
             self.current_page = target;
             self.pdf_selection.clear();
             self.quote_overlay.context_menu_pos = None;
@@ -210,8 +207,6 @@ impl ImageReaderView {
                 self.scroll_to_page_continuous(target);
             } else {
                 self.reset_scroll();
-                self.anims.slide = Some(SlideAnim::new(dir));
-                self.ensure_anim_loop(cx);
             }
             self.prefetch_around_current(cx);
             if self.show_pages_sidebar {
@@ -371,7 +366,6 @@ impl Render for ImageReaderView {
 
         let now = Instant::now();
         let effective_zoom = self.anims.eval_zoom(self.zoom, now);
-        let slide_offset = self.anims.eval_slide(now);
         self.anims.eval_scroll(&self.scroll_handle, now);
         self.anims
             .eval_sidebar_scroll(&self.sidebar_scroll_handle, now);
@@ -393,6 +387,55 @@ impl Render for ImageReaderView {
                 .into_any_element()
         } else if self.layout == PageLayout::ContinuousScroll {
             self.render_continuous_body(vp, effective_zoom, cx)
+        } else if self.layout == PageLayout::DoublePage {
+            let (left_idx, right_idx) =
+                double_page_pair(self.current_page, self.total_pages, self.direction);
+            let (left_el, (pw1, ph1)) = self.render_page_box(left_idx, effective_zoom, cx);
+            if let Some(r_idx) = right_idx {
+                let (right_el, (pw2, ph2)) = self.render_page_box(r_idx, effective_zoom, cx);
+                if pw1 == 0.0 && pw2 == 0.0 {
+                    left_el
+                } else {
+                    let gap = 12.0;
+                    let total_w = pw1 + gap + pw2;
+                    let max_h = ph1.max(ph2);
+                    let pad_x = ((vp.0 - total_w) * 0.5).max(16.0);
+                    let pad_y = ((vp.1 - max_h) * 0.5).max(16.0);
+                    div()
+                        .w(px(total_w + pad_x + 16.0))
+                        .h(px(max_h + pad_y + 16.0))
+                        .flex_shrink_0()
+                        .pl(px(pad_x))
+                        .pt(px(pad_y))
+                        .pr_4()
+                        .pb_4()
+                        .child(
+                            div()
+                                .flex()
+                                .flex_row()
+                                .items_center()
+                                .gap(px(gap))
+                                .child(left_el)
+                                .child(right_el),
+                        )
+                        .into_any_element()
+                }
+            } else if pw1 == 0.0 {
+                left_el
+            } else {
+                let pad_x = ((vp.0 - pw1) * 0.5).max(16.0);
+                let pad_y = ((vp.1 - ph1) * 0.5).max(16.0);
+                div()
+                    .w(px(pw1 + pad_x + 16.0))
+                    .h(px(ph1 + pad_y + 16.0))
+                    .flex_shrink_0()
+                    .pl(px(pad_x))
+                    .pt(px(pad_y))
+                    .pr_4()
+                    .pb_4()
+                    .child(left_el)
+                    .into_any_element()
+            }
         } else {
             let (page_el, (pw, ph)) = self.render_page_box(self.current_page, effective_zoom, cx);
             if pw == 0.0 {
@@ -408,7 +451,6 @@ impl Render for ImageReaderView {
                     .pt(px(pad_y))
                     .pr_4()
                     .pb_4()
-                    .ml(px(slide_offset))
                     .child(page_el)
                     .into_any_element()
             }
@@ -472,5 +514,61 @@ impl Render for ImageReaderView {
             .child(content)
             .children(menu_el)
             .children(modal_el)
+    }
+}
+
+pub(super) fn page_step(layout: PageLayout) -> usize {
+    if layout == PageLayout::DoublePage { 2 } else { 1 }
+}
+
+pub(super) fn double_page_pair(
+    current_page: usize,
+    total_pages: usize,
+    direction: ReadingDirection,
+) -> (usize, Option<usize>) {
+    if current_page + 1 < total_pages {
+        if direction == ReadingDirection::Rtl {
+            (current_page + 1, Some(current_page))
+        } else {
+            (current_page, Some(current_page + 1))
+        }
+    } else {
+        (current_page, None)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn page_step_matches_layout() {
+        assert_eq!(page_step(PageLayout::SinglePage), 1);
+        assert_eq!(page_step(PageLayout::ContinuousScroll), 1);
+        assert_eq!(page_step(PageLayout::DoublePage), 2);
+    }
+
+    #[test]
+    fn double_page_pair_ltr_and_rtl() {
+        assert_eq!(
+            double_page_pair(0, 5, ReadingDirection::Ltr),
+            (0, Some(1))
+        );
+        assert_eq!(
+            double_page_pair(0, 5, ReadingDirection::Rtl),
+            (1, Some(0))
+        );
+        assert_eq!(
+            double_page_pair(4, 5, ReadingDirection::Ltr),
+            (4, None)
+        );
+    }
+}
+
+impl Drop for ImageReaderView {
+    fn drop(&mut self) {
+        self.pages_cache.clear();
+        self.sidebar_thumbs.clear();
+        self.pending_drops.clear();
     }
 }
