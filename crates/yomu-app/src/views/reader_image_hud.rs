@@ -34,14 +34,19 @@ impl ImageReaderView {
         cx.notify();
     }
 
-    /// Toggles between single-page and continuous vertical scroll layout.
+    /// Cycles between single-page, double-page, and continuous vertical scroll layout.
     pub fn toggle_layout(&mut self, cx: &mut Context<Self>) {
         self.layout = match self.layout {
             PageLayout::ContinuousScroll => {
                 self.reset_scroll();
                 PageLayout::SinglePage
             }
-            PageLayout::SinglePage | PageLayout::DoublePage => PageLayout::ContinuousScroll,
+            PageLayout::SinglePage => {
+                self.reset_scroll();
+                self.prefetch_around_current(cx);
+                PageLayout::DoublePage
+            }
+            PageLayout::DoublePage => PageLayout::ContinuousScroll,
         };
         if self.layout == PageLayout::ContinuousScroll {
             self.scroll_to_page_continuous(self.current_page);

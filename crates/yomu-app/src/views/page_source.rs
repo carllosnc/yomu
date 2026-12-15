@@ -139,7 +139,7 @@ impl PageSource {
         index: usize,
         pdf_theme: ReaderTheme,
     ) -> Option<Arc<RenderImage>> {
-        self.decode_scaled(index, pdf_theme, None, 2.0)
+        self.decode_scaled(index, pdf_theme, Some((1920, 1920)), 2.0)
     }
 
     pub(super) fn decode_thumbnail(
