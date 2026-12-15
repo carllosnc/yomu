@@ -7,6 +7,7 @@ use yomu_core::ZoomMode;
 
 pub(super) const ANIM_TICK_MS: u64 = 16;
 const ZOOM_ANIM_DURATION: Duration = Duration::from_millis(140);
+#[allow(dead_code)]
 const SLIDE_ANIM_DURATION: Duration = Duration::from_millis(160);
 const SCROLL_ANIM_DURATION: Duration = Duration::from_millis(140);
 const SIDEBAR_ANIM_DURATION: Duration = Duration::from_millis(180);
@@ -40,12 +41,14 @@ impl ZoomAnim {
     }
 }
 
+#[allow(dead_code)]
 #[derive(Clone, Copy)]
 pub(super) struct SlideAnim {
     direction: f32,
     started_at: Instant,
 }
 
+#[cfg(test)]
 impl SlideAnim {
     pub(super) fn new(direction: f32) -> Self {
         Self {
@@ -168,6 +171,7 @@ impl ReaderAnims {
         }
     }
 
+    #[cfg(test)]
     pub(super) fn eval_slide(&mut self, now: Instant) -> f32 {
         match self.slide {
             Some(anim) => {
