@@ -174,6 +174,8 @@ impl ImageReaderView {
 
         let (next_x, next_y) = if self.layout == PageLayout::ContinuousScroll {
             self.continuous_zoom_target(vp, (click_x, click_y), from_xy, target_zoom)
+        } else if self.layout == PageLayout::DoublePage {
+            self.double_page_zoom_target(vp, (click_x, click_y), from_xy, target_zoom)
         } else {
             self.single_page_zoom_target(vp, (click_x, click_y), from_xy, target_zoom)
         };
@@ -210,6 +212,56 @@ impl ImageReaderView {
         let max_h = (new_ph + new_pad_y + 16.0 - vp.1).max(0.0);
         let next_x = -((new_pad_x + u * new_pw) - vp.0 * 0.5).clamp(0.0, max_w);
         let next_y = -((new_pad_y + v * new_ph) - vp.1 * 0.5).clamp(0.0, max_h);
+        (next_x, next_y)
+    }
+
+    fn double_page_zoom_target(
+        &self,
+        vp: (f32, f32),
+        click: (f32, f32),
+        offset: (f32, f32),
+        target_zoom: ZoomMode,
+    ) -> (f32, f32) {
+        let (left_idx, right_idx) =
+            crate::views::reader_image::double_page_pair(self.current_page, self.total_pages, self.direction);
+        let (raw_w1, raw_h1) = self
+            .page_dimensions
+            .get(&left_idx)
+            .copied()
+            .unwrap_or((DEFAULT_PAGE_RAW_W, DEFAULT_PAGE_RAW_H));
+        let (old_pw1, old_ph1) = compute_draw_size_for_dims(raw_w1, raw_h1, vp, self.zoom);
+        let (new_pw1, new_ph1) = compute_draw_size_for_dims(raw_w1, raw_h1, vp, target_zoom);
+
+        let gap = 12.0;
+        let (old_total_w, old_max_h, new_total_w, new_max_h) = if let Some(r_idx) = right_idx {
+            let (raw_w2, raw_h2) = self
+                .page_dimensions
+                .get(&r_idx)
+                .copied()
+                .unwrap_or((DEFAULT_PAGE_RAW_W, DEFAULT_PAGE_RAW_H));
+            let (old_pw2, old_ph2) = compute_draw_size_for_dims(raw_w2, raw_h2, vp, self.zoom);
+            let (new_pw2, new_ph2) = compute_draw_size_for_dims(raw_w2, raw_h2, vp, target_zoom);
+            (
+                old_pw1 + gap + old_pw2,
+                old_ph1.max(old_ph2),
+                new_pw1 + gap + new_pw2,
+                new_ph1.max(new_ph2),
+            )
+        } else {
+            (old_pw1, old_ph1, new_pw1, new_ph1)
+        };
+
+        let old_pad_x = ((vp.0 - old_total_w) * 0.5).max(16.0);
+        let old_pad_y = ((vp.1 - old_max_h) * 0.5).max(16.0);
+        let u = ((click.0 - offset.0 - old_pad_x) / old_total_w.max(1.0)).clamp(0.0, 1.0);
+        let v = ((click.1 - offset.1 - old_pad_y) / old_max_h.max(1.0)).clamp(0.0, 1.0);
+
+        let new_pad_x = ((vp.0 - new_total_w) * 0.5).max(16.0);
+        let new_pad_y = ((vp.1 - new_max_h) * 0.5).max(16.0);
+        let max_w = (new_total_w + new_pad_x + 16.0 - vp.0).max(0.0);
+        let max_h = (new_max_h + new_pad_y + 16.0 - vp.1).max(0.0);
+        let next_x = -((new_pad_x + u * new_total_w) - vp.0 * 0.5).clamp(0.0, max_w);
+        let next_y = -((new_pad_y + v * new_max_h) - vp.1 * 0.5).clamp(0.0, max_h);
         (next_x, next_y)
     }
 
