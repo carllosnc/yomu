@@ -50,13 +50,6 @@ pub(super) struct SlideAnim {
 
 #[cfg(test)]
 impl SlideAnim {
-    pub(super) fn new(direction: f32) -> Self {
-        Self {
-            direction,
-            started_at: Instant::now(),
-        }
-    }
-
     pub(super) fn offset_at(&self, now: Instant) -> (f32, bool) {
         let elapsed = now.saturating_duration_since(self.started_at);
         let t = (elapsed.as_secs_f32() / SLIDE_ANIM_DURATION.as_secs_f32()).clamp(0.0, 1.0);
@@ -168,20 +161,6 @@ impl ReaderAnims {
                 ZoomMode::Custom(val)
             }
             None => base,
-        }
-    }
-
-    #[cfg(test)]
-    pub(super) fn eval_slide(&mut self, now: Instant) -> f32 {
-        match self.slide {
-            Some(anim) => {
-                let (offset, done) = anim.offset_at(now);
-                if done {
-                    self.slide = None;
-                }
-                offset
-            }
-            None => 0.0,
         }
     }
 

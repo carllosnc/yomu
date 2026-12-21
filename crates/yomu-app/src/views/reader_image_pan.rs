@@ -223,7 +223,7 @@ impl ImageReaderView {
         target_zoom: ZoomMode,
     ) -> (f32, f32) {
         let (left_idx, right_idx) =
-            crate::views::reader_image::double_page_pair(self.current_page, self.total_pages, self.direction);
+            double_page_pair(self.current_page, self.total_pages, self.direction);
         let (raw_w1, raw_h1) = self
             .page_dimensions
             .get(&left_idx)
@@ -319,6 +319,96 @@ fn page_turn_for_click(rel_x: f32, viewport_w: f32, direction: ReadingDirection)
     }
 }
 
+pub(super) fn page_step(layout: PageLayout) -> usize {
+    if layout == PageLayout::DoublePage {
+        2
+    } else {
+        1
+    }
+}
+
+pub(super) fn double_page_pair(
+    current_page: usize,
+    total_pages: usize,
+    direction: ReadingDirection,
+) -> (usize, Option<usize>) {
+    if current_page + 1 < total_pages {
+        if direction == ReadingDirection::Rtl {
+            (current_page + 1, Some(current_page))
+        } else {
+            (current_page, Some(current_page + 1))
+        }
+    } else {
+        (current_page, None)
+    }
+}
+
+pub(super) fn center_page_container(
+    vp: (f32, f32),
+    content_w: f32,
+    content_h: f32,
+    child: gpui::AnyElement,
+) -> gpui::AnyElement {
+    use gpui::{IntoElement, ParentElement, Styled, div, px};
+
+    let pad_x = ((vp.0 - content_w) * 0.5).max(16.0);
+    let pad_y = ((vp.1 - content_h) * 0.5).max(16.0);
+    div()
+        .w(px(content_w + pad_x + 16.0))
+        .h(px(content_h + pad_y + 16.0))
+        .flex_shrink_0()
+        .pl(px(pad_x))
+        .pt(px(pad_y))
+        .pr_4()
+        .pb_4()
+        .child(child)
+        .into_any_element()
+}
+
+impl ImageReaderView {
+    pub(super) fn render_paged_body(
+        &mut self,
+        vp: (f32, f32),
+        effective_zoom: ZoomMode,
+        cx: &mut Context<Self>,
+    ) -> gpui::AnyElement {
+        use gpui::{IntoElement, ParentElement, Styled, div, px};
+
+        if self.layout == PageLayout::DoublePage {
+            let (left_idx, right_idx) =
+                double_page_pair(self.current_page, self.total_pages, self.direction);
+            let (left_el, (pw1, ph1)) = self.render_page_box(left_idx, effective_zoom, cx);
+            if let Some(r_idx) = right_idx {
+                let (right_el, (pw2, ph2)) = self.render_page_box(r_idx, effective_zoom, cx);
+                if pw1 == 0.0 && pw2 == 0.0 {
+                    return left_el;
+                }
+                let gap = 12.0;
+                let row = div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(px(gap))
+                    .child(left_el)
+                    .child(right_el)
+                    .into_any_element();
+                return center_page_container(vp, pw1 + gap + pw2, ph1.max(ph2), row);
+            }
+            if pw1 == 0.0 {
+                return left_el;
+            }
+            return center_page_container(vp, pw1, ph1, left_el);
+        }
+
+        let (page_el, (pw, ph)) = self.render_page_box(self.current_page, effective_zoom, cx);
+        if pw == 0.0 {
+            page_el
+        } else {
+            center_page_container(vp, pw, ph, page_el)
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -356,5 +446,19 @@ mod tests {
             None
         );
         assert_eq!(page_turn_for_click(100.0, 0.0, ReadingDirection::Ltr), None);
+    }
+
+    #[test]
+    fn page_step_matches_layout() {
+        assert_eq!(page_step(PageLayout::SinglePage), 1);
+        assert_eq!(page_step(PageLayout::ContinuousScroll), 1);
+        assert_eq!(page_step(PageLayout::DoublePage), 2);
+    }
+
+    #[test]
+    fn double_page_pair_ltr_and_rtl() {
+        assert_eq!(double_page_pair(0, 5, ReadingDirection::Ltr), (0, Some(1)));
+        assert_eq!(double_page_pair(0, 5, ReadingDirection::Rtl), (1, Some(0)));
+        assert_eq!(double_page_pair(4, 5, ReadingDirection::Ltr), (4, None));
     }
 }
